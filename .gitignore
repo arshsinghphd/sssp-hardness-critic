@@ -1,5 +1,8 @@
-# Python virtual environment
+# Journal
+roadmap.md
 
+# Python virtual environment
+.venv/
 
 # Python's compiled cache files
 
