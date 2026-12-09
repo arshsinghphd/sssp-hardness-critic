@@ -5,7 +5,7 @@ roadmap.md
 .venv/
 
 # Python's compiled cache files
-
+__pychache__/
 
 # macOS folder metadata
 .DS_Store
