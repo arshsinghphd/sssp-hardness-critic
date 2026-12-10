@@ -105,7 +105,8 @@ def random_graph(n, m, k, *, seed=None):
             f"negative edges must form a DAG"
         )
 
-    rng = random.Random(seed)  # random object
+    rng = random.Random(seed)  # random object, same object used
+                               # everywhere for reproducibility
 
     # distinct integer potentials, spread wide enough that
     #   gaps between the potential of some two vertices can reach
@@ -118,10 +119,10 @@ def random_graph(n, m, k, *, seed=None):
     order = list(range(1, n))
     rng.shuffle(order)
     reached = [0]
-    edges = set()
+    edges_set = set()
     for v in order:
         u = rng.choice(reached)
-        edges.add((u, v))
+        edges_set.add((u, v))
         reached.append(v)
 
     # Choose k negative edges from among the possible negative edges.
@@ -134,19 +135,29 @@ def random_graph(n, m, k, *, seed=None):
     negative = set(rng.sample(list(uphill_pairs), k))
     # extend edges with any new negative edges
     for pair in negative:
-        edges.add(pair)
+        edges_set.add(pair)
     
     # Add random pairs to edges until it's size is m.
     candidates = list(permutations(range(n), 2))
     rng.shuffle(candidates)
     for pair in candidates:
-        if len(edges) == m:
+        if len(edges_set) == m:
             break
-        edges.add(pair)
+        edges_set.add(pair)
 
-    # add weights
-    #   negative edge (gap g):  w from [max(w_min, -g), -1]
-    #   every other edge:       w from [0, w_max]
-    ______
+    # adding weights
+    #   negative edge (gap g):  w from [max(W_MIN, -g), -1]
+    #   every other edge:       w from [0, W_MAX]
+    edges = []
+    for u, v in sorted(edges_set):   # sorting to make sure a graphs with same
+                                     # edge weights is reproduced using a
+                                     # random seed
+        g = p[v] - p[u]
+        if (u, v) in negative:
+            w = rng.randint(max(W_MIN, -g), -1)
+        elif g > 0:                  # uphill, not negative
+            w = rng.randint(0, W_MAX)
+        else:                        # downhill
+            w = rng.randint(-g, max(W_MAX, -g))
 
     return edges
