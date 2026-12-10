@@ -21,6 +21,7 @@ The paper's cap is n - 1; the minimum of 2 covers graphs with fewer
 than 3 vertices.
 """
 
+
 import heapq
 
 
