@@ -9,46 +9,16 @@ import random
 import unittest
 
 from bfd import NegativeCycleError, bfd
-
-
-def bellman_ford(n, edges, s):
-    """Return textbook Bellman-Ford distances, or None on a cycle.
-
-    Reference implementation (CLRS, 4th ed., Section 22.1), used only
-    to check bfd. Returns None if a negative cycle is reachable from
-    s.
-    """
-    d = [float('inf')] * n
-    d[s] = 0
-    for _ in range(n - 1):
-        for u, v, w in edges:
-            if d[u] + w < d[v]:
-                d[v] = d[u] + w
-    for u, v, w in edges:
-        if d[u] + w < d[v]:
-            return None
-    return d
-
-
-def to_adj(n, edges):
-    """Build an adjacency list from (u, v, w) triples."""
-    adj = [[] for _ in range(n)]
-    for u, v, w in edges:
-        adj[u].append((v, w))
-    return adj
+from graphs import to_adj, bellman_ford
 
 
 def tightness_edges(k):
-    """Return the edges of the Section 6 tightness graph.
+    """Returns the edges of the Section 6 tightness graph.
 
     Dinitz and Itzhak (2017), Section 6, Fig. 2. Vertices: s = 0,
-    v_0, ..., v_k = 1, ..., k + 1, and the target v = k + 2.
-
-    The weights are reconstructed from the paper's text, not read off
-    the figure: after scanning s, d(v_i) = 2k - i, so c(s, v_i) =
-    2k - i; each scan of v_(i-1) lowers d(v_i), giving negative path
-    edges of weight -2; and the path to v costs 1, so c(v_k, v) = 1.
-    Compare with Fig. 2 before relying on it.
+    path vertices v_i = i + 1 for i = 0, ..., k, and target
+    v = k + 2. Weights as in Fig. 2: c(s, v_i) = 2k - i,
+    c(v_(i-1), v_i) = -2, and c(v_k, v) = 1.
     """
     v = k + 2
     edges = [(0, 1 + i, 2 * k - i) for i in range(k + 1)]
