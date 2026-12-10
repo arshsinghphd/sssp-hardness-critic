@@ -1,3 +1,4 @@
+
 """Graph representation and random graph generation.
 
 A graph on n vertices is stored as a pair (n, edges):
@@ -13,21 +14,23 @@ walk a vertex's outgoing edges, such as BFD in bfd.py, use the
 adjacency list built by to_adj instead.
 
 Functions:
-    to_adj        builds an adjacency list from (u, v, w) triples
-    bellman_ford  returns textbook Bellman-Ford distances,
-                    or None on a cycle.
-    random_graph  returns a random graph with exactly m edges, k of
-                  them negative. The random graphs fill the starting
-                  grid of the MAP-Elites search,which is why m and k
-                  are exact rather than expected values.
+    to_adj        build an adjacency list from (u, v, w) triples
+    bellman_ford  return textbook Bellman-Ford distances, or None if
+                  a negative cycle is reachable
+    random_graph  return a random graph with exactly m edges, k of
+                  them negative, and no negative cycle
+
+The random graphs fill the starting grid of the MAP-Elites search,
+which is why m and k are exact rather than expected values.
 """
 
-W_MIN = -1000  # lowest weight of a negative edge
-W_MAX = 1000   # highest weight of a non-negative edge
-
 import random
-
 from itertools import permutations
+from math import exp, lgamma
+
+W_MIN = -1000       # lowest weight of a negative edge
+W_MAX = 1000        # highest weight of an uphill non-negative edge
+MAX_ATTEMPTS = 100  # fresh potentials and backbones to try
 
 
 def to_adj(n, edges):
@@ -62,16 +65,18 @@ def random_graph(n, m, k, *, seed=None):
 
     Builds the skeleton of the generator described in the README,
     following Cherkassky and Goldberg (1999). Each vertex v gets a
-    distinct integer potential p(v). An edge (u, v) can be negative
-    only if it is uphill, p(v) > p(u), and its weight is never below
-    -(p(v) - p(u)). Every weight can therefore be written as
-    w(u, v) = w'(u, v) + p(u) - p(v) with w' >= 0, so the potentials
-    cancel around any cycle and no cycle is negative. The negative
-    edges form a DAG.
+    distinct integer potential p(v), and every edge (u, v) gets a
+    weight w >= p(u) - p(v). Writing w = w' + p(u) - p(v) gives
+    w' >= 0, so the potentials cancel around any cycle and no cycle
+    is negative. An edge can be negative only if it is uphill,
+    p(v) > p(u), so the negative edges form a DAG.
 
-    Weights are integers in [W_MIN, W_MAX], so comparisons in bfd are
-    exact. They can be read as 3-digit decimals: -1000 to 1000 means
-    -1.000 to 1.000.
+    Weights are integers, so comparisons in bfd are exact. They can
+    be read as 3-digit decimals: -1000 to 1000 means -1.000 to 1.000.
+    Negative weights lie in [W_MIN, -1], uphill non-negative weights
+    in [0, W_MAX], and downhill weights in [p(u) - p(v), W_MAX]; for
+    n > 1001 a downhill weight can exceed W_MAX, because the
+    potentials are then spread more widely.
 
     Args:
         n: Number of vertices, labeled 0 to n - 1. Vertex 0 is the
@@ -82,13 +87,16 @@ def random_graph(n, m, k, *, seed=None):
             arguments and seed always give the same graph.
 
     Returns:
-        A list of m (u, v, w) triples.
+        A list of m (u, v, w) triples, sorted by (u, v).
 
     Raises:
         ValueError: if the request is impossible, that is, if either
             of these fails:
                 0 <= k <= min(m, n(n - 1)/2)
                 n - 1 <= m <= n(n - 1)
+            Also if MAX_ATTEMPTS potentials and backbones all leave
+            too few uphill pairs to place k negative edges within m
+            edges; this can happen when k is close to m.
     """
     if m < n - 1:
         raise ValueError(
@@ -96,8 +104,10 @@ def random_graph(n, m, k, *, seed=None):
             f"from 0, got m = {m}"
         )
     if m > n * (n - 1):
-        raise ValueError(f"need m <= n(n - 1) = {n * (n - 1)} "
-                         f"to make simple graphs; got m = {m}")
+        raise ValueError(
+            f"need m <= n(n - 1) = {n * (n - 1)} so the graph is "
+            f"simple, got m = {m}"
+        )
     k_max = min(m, n * (n - 1) // 2)
     if not 0 <= k <= k_max:
         raise ValueError(
@@ -105,59 +115,107 @@ def random_graph(n, m, k, *, seed=None):
             f"negative edges must form a DAG"
         )
 
-    rng = random.Random(seed)  # random object, same object used
-                               # everywhere for reproducibility
+    # One generator for every random choice, so the seed fixes the
+    # whole graph.
+    rng = random.Random(seed)
 
-    # distinct integer potentials, spread wide enough that
-    #   gaps between the potential of some two vertices can reach
-    #   max(|w_min|, n)
+    for _ in range(MAX_ATTEMPTS):
+        # Distinct potentials; the range lets gaps reach |W_MIN|.
+        p = rng.sample(range(max(n, abs(W_MIN) + 1)), n)
+        backbone = _random_tree(n, rng)
+        negative = _choose_negative(n, m, k, p, backbone, rng)
+        if negative is not None:
+            break
+    else:
+        raise ValueError(
+            f"could not place k = {k} negative edges among m = {m} "
+            f"edges on n = {n} vertices in {MAX_ATTEMPTS} attempts; "
+            f"try a smaller k or a larger m"
+        )
 
-    p = rng.sample(range(max(n, abs(W_MIN) + 1)), n)
+    pairs = backbone | negative
+    _fill_pairs(n, m, pairs, rng)
+    return _assign_weights(pairs, negative, p, rng)
 
-    # backbone: a tree emerging from s = 0 so that every vertex
-    #   is reachable from s = 0
+
+def _random_tree(n, rng):
+    """Return the n - 1 pairs of a random tree rooted at vertex 0.
+
+    Vertices 1 to n - 1 join in random order, each with an edge from
+    a vertex chosen uniformly among those already joined, so every
+    vertex is reachable from 0.
+    """
     order = list(range(1, n))
     rng.shuffle(order)
     reached = [0]
-    edges_set = set()
+    tree = set()
     for v in order:
-        u = rng.choice(reached)
-        edges_set.add((u, v))
+        tree.add((rng.choice(reached), v))
         reached.append(v)
+    return tree
 
-    # Choose k negative edges from among the possible negative edges.
-    # only uphill pairs (p(v) > p(u)) can be negative.
-    # pick exactly k of them.
-    uphill_pairs = set()
-    for u, v in permutations(range(n), 2):
-        if p[v] > p[u]:
-            uphill_pairs.add((u, v))
-    negative = set(rng.sample(list(uphill_pairs), k))
-    # extend edges with any new negative edges
-    for pair in negative:
-        edges_set.add(pair)
-    
-    # Add random pairs to edges until it's size is m.
+
+def _choose_negative(n, m, k, p, backbone, rng):
+    """Choose k uphill pairs to be negative, or return None.
+
+    A negative pair may be a backbone edge or a new pair. Each new
+    pair adds an edge, so at most m - (n - 1) negative pairs can lie
+    outside the backbone. Among all sets that respect this limit,
+    one is chosen uniformly at random. Returns None if no such set
+    exists for these potentials and this backbone.
+    """
+    inside = sorted(pair for pair in backbone if p[pair[1]] > p[pair[0]])
+    outside = [(u, v) for u, v in permutations(range(n), 2)
+               if p[v] > p[u] and (u, v) not in backbone]
+
+    # x = number of negative pairs taken from the backbone.
+    low = max(0, k - (m - (n - 1)), k - len(outside))
+    high = min(k, len(inside))
+    if low > high:
+        return None
+
+    # Weight each x by the number of sets it allows, so every valid
+    # set is equally likely. Log scale avoids huge integers.
+    counts = range(low, high + 1)
+    logs = [_log_comb(len(inside), x) + _log_comb(len(outside), k - x)
+            for x in counts]
+    top = max(logs)
+    x = rng.choices(counts, weights=[exp(lg - top) for lg in logs])[0]
+
+    return set(rng.sample(inside, x)) | set(rng.sample(outside, k - x))
+
+
+def _fill_pairs(n, m, pairs, rng):
+    """Add random pairs until there are exactly m. Updates pairs."""
     candidates = list(permutations(range(n), 2))
     rng.shuffle(candidates)
     for pair in candidates:
-        if len(edges_set) == m:
+        if len(pairs) == m:
             break
-        edges_set.add(pair)
+        pairs.add(pair)
 
-    # adding weights
-    #   negative edge (gap g):  w from [max(W_MIN, -g), -1]
-    #   every other edge:       w from [0, W_MAX]
+
+def _assign_weights(pairs, negative, p, rng):
+    """Return sorted (u, v, w) triples with weights w >= p(u) - p(v).
+
+    Negative pairs (uphill, gap g = p(v) - p(u) >= 1) get w in
+    [max(W_MIN, -g), -1]. Other uphill pairs get w in [0, W_MAX].
+    Downhill pairs (g <= 0) get w in [-g, max(W_MAX, -g)], since
+    w >= 0 alone would let them close a negative cycle.
+    """
     edges = []
-    for u, v in sorted(edges_set):   # sorting to make sure a graphs with same
-                                     # edge weights is reproduced using a
-                                     # random seed
+    for u, v in sorted(pairs):
         g = p[v] - p[u]
         if (u, v) in negative:
             w = rng.randint(max(W_MIN, -g), -1)
-        elif g > 0:                  # uphill, not negative
+        elif g > 0:
             w = rng.randint(0, W_MAX)
-        else:                        # downhill
+        else:
             w = rng.randint(-g, max(W_MAX, -g))
-
+        edges.append((u, v, w))
     return edges
+
+
+def _log_comb(a, b):
+    """Return the natural log of the binomial coefficient C(a, b)."""
+    return lgamma(a + 1) - lgamma(b + 1) - lgamma(a - b + 1)
