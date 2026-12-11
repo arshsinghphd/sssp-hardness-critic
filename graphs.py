@@ -1,4 +1,3 @@
-
 """Graph representation and random graph generation.
 
 A graph on n vertices is stored as a pair (n, edges):
@@ -26,7 +25,7 @@ which is why m and k are exact rather than expected values.
 
 import random
 from itertools import permutations
-from math import exp, lgamma
+from math import comb
 
 W_MIN = -1000       # lowest weight of a negative edge
 W_MAX = 1000        # highest weight of an uphill non-negative edge
@@ -164,25 +163,43 @@ def _choose_negative(n, m, k, p, backbone, rng):
     one is chosen uniformly at random. Returns None if no such set
     exists for these potentials and this backbone.
     """
+    # Only uphill pairs (p goes up from u to v) are allowed to be
+    # negative. Split them into two pools: backbone edges that happen
+    # to be uphill, and uphill pairs that aren't edges yet.
     inside = sorted(pair for pair in backbone if p[pair[1]] > p[pair[0]])
     outside = [(u, v) for u, v in permutations(range(n), 2)
                if p[v] > p[u] and (u, v) not in backbone]
 
-    # x = number of negative pairs taken from the backbone.
-    low = max(0, k - (m - (n - 1)), k - len(outside))
-    high = min(k, len(inside))
+    # Let x be how many negatives come from the backbone pool; the
+    # other k - x come from outside, and each of those adds a new
+    # edge. The backbone already uses n - 1 of our m edges, so at most
+    # m - (n - 1) negatives can come from outside.
+    room = m - (n - 1)
+    low = max(0, k - room, k - len(outside))  # outside can't take more
+    high = min(k, len(inside))                # backbone pool runs out
     if low > high:
-        return None
+        return None  # no valid split for these p and this backbone
 
-    # Weight each x by the number of sets it allows, so every valid
-    # set is equally likely. Log scale avoids huge integers.
-    counts = range(low, high + 1)
-    logs = [_log_comb(len(inside), x) + _log_comb(len(outside), k - x)
-            for x in counts]
-    top = max(logs)
-    x = rng.choices(counts, weights=[exp(lg - top) for lg in logs])[0]
+    # Count the valid negative sets for each possible x: choose x
+    # from the backbone pool and k - x from the outside pool.
+    splits = range(low, high + 1)
+    sizes = [comb(len(inside), x) * comb(len(outside), k - x)
+             for x in splits]
 
-    return set(rng.sample(inside, x)) | set(rng.sample(outside, k - x))
+    # Number all valid sets 0, 1, 2, ... and pick one number at
+    # random; x is the group that number falls in. Every set is then
+    # equally likely. Python integers have no size limit, so the
+    # counts stay exact however large they get.
+    r = rng.randrange(sum(sizes))
+    for x, size in zip(splits, sizes):
+        if r < size:
+            break
+        r -= size
+
+    # The pools are disjoint, so joining the lists gives exactly k
+    # pairs.
+    chosen = rng.sample(inside, x) + rng.sample(outside, k - x)
+    return set(chosen)
 
 
 def _fill_pairs(n, m, pairs, rng):
@@ -214,8 +231,3 @@ def _assign_weights(pairs, negative, p, rng):
             w = rng.randint(-g, max(W_MAX, -g))
         edges.append((u, v, w))
     return edges
-
-
-def _log_comb(a, b):
-    """Return the natural log of the binomial coefficient C(a, b)."""
-    return lgamma(a + 1) - lgamma(b + 1) - lgamma(a - b + 1)
