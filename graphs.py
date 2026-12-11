@@ -25,7 +25,6 @@ which is why m and k are exact rather than expected values.
 
 import random
 from itertools import permutations
-from math import comb
 
 W_MIN = -1000       # lowest weight of a negative edge
 W_MAX = 1000        # highest weight of an uphill non-negative edge
@@ -157,49 +156,32 @@ def _random_tree(n, rng):
 def _choose_negative(n, m, k, p, backbone, rng):
     """Choose k uphill pairs to be negative, or return None.
 
-    A negative pair may be a backbone edge or a new pair. Each new
-    pair adds an edge, so at most m - (n - 1) negative pairs can lie
-    outside the backbone. Among all sets that respect this limit,
-    one is chosen uniformly at random. Returns None if no such set
-    exists for these potentials and this backbone.
+    Uphill backbone edges are used first, since making one negative
+    adds no edge. If there are at least k of them, k are chosen at
+    random. Otherwise all of them are used, and the rest are chosen at
+    random from uphill pairs outside the backbone; each of those adds
+    an edge, so at most m - (n - 1) can be new. Returns None if there
+    is not enough room or not enough uphill pairs.
+
+    Note that negatives therefore land on backbone edges whenever the
+    backbone has enough uphill edges.
     """
-    # Only uphill pairs (p goes up from u to v) are allowed to be
-    # negative. Split them into two pools: backbone edges that happen
-    # to be uphill, and uphill pairs that aren't edges yet.
     inside = sorted(pair for pair in backbone if p[pair[1]] > p[pair[0]])
     outside = [(u, v) for u, v in permutations(range(n), 2)
                if p[v] > p[u] and (u, v) not in backbone]
 
-    # Let x be how many negatives come from the backbone pool; the
-    # other k - x come from outside, and each of those adds a new
-    # edge. The backbone already uses n - 1 of our m edges, so at most
-    # m - (n - 1) negatives can come from outside.
+    # Enough uphill backbone edges: take k of them, no new edges needed.
+    if len(inside) >= k:
+        return set(rng.sample(inside, k))
+
+    # Otherwise use every uphill backbone edge, and add the rest as new
+    # edges. Each new edge must fit within m, and outside must have
+    # enough pairs.
+    need = k - len(inside)
     room = m - (n - 1)
-    low = max(0, k - room, k - len(outside))  # outside can't take more
-    high = min(k, len(inside))                # backbone pool runs out
-    if low > high:
-        return None  # no valid split for these p and this backbone
-
-    # Count the valid negative sets for each possible x: choose x
-    # from the backbone pool and k - x from the outside pool.
-    splits = range(low, high + 1)
-    sizes = [comb(len(inside), x) * comb(len(outside), k - x)
-             for x in splits]
-
-    # Number all valid sets 0, 1, 2, ... and pick one number at
-    # random; x is the group that number falls in. Every set is then
-    # equally likely. Python integers have no size limit, so the
-    # counts stay exact however large they get.
-    r = rng.randrange(sum(sizes))
-    for x, size in zip(splits, sizes):
-        if r < size:
-            break
-        r -= size
-
-    # The pools are disjoint, so joining the lists gives exactly k
-    # pairs.
-    chosen = rng.sample(inside, x) + rng.sample(outside, k - x)
-    return set(chosen)
+    if need > min(room, len(outside)):
+        return None
+    return set(inside).union(rng.sample(outside, need))
 
 
 def _fill_pairs(n, m, pairs, rng):
