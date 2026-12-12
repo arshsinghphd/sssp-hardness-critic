@@ -18,19 +18,12 @@ distance.
 Negative cycle: if the last allowed round, max(n - 1, 2), still
 changes a distance, a negative cycle is reachable from the source.
 The paper's cap is n - 1; the minimum of 2 covers graphs with fewer
-than 3 vertices.
+than 3 vertices. Reporting the cycle is a valid answer to SSSP, so
+bfd returns it as a flag, together with the work done, rather than
+raising an error.
 """
 
-
 import heapq
-
-
-class NegativeCycleError(ValueError):
-    """Raised when a negative cycle is reachable from the source.
-
-    Shortest distances are then undefined for some vertices, so BFD
-    cannot return a valid answer.
-    """
 
 
 def bfd(n, adj, s):
@@ -46,20 +39,21 @@ def bfd(n, adj, s):
         s: Source vertex.
 
     Returns:
-        A pair (dist, work). dist[v] is the shortest distance from s
-        to v, or float('inf') if v is unreachable. work is a dict of
-        operation counts:
+        A triple (dist, work, has_negative_cycle).
+        dist: list where dist[v] is the shortest distance from s to
+            v, or float('inf') if v is unreachable; None if a
+            negative cycle is reachable from s, since distances are
+            then undefined.
+        work: dict of operation counts, returned in both cases:
             "rounds": number of rounds (Dijkstra_scan calls) run.
             "scans": number of times a vertex's outgoing edges were
                 processed.
             "relaxations": number of edges (u, v) checked for whether
                 they lower the tentative distance d(v).
             "updates": number of relaxations that lowered d(v).
-
-    Raises:
-        NegativeCycleError: if a negative cycle is reachable from s,
-            detected when the last allowed round still changes a
-            distance.
+        has_negative_cycle: True if a negative cycle is reachable
+            from s, detected when the last allowed round still
+            changes a distance; False otherwise.
 
     Runs at most max(n - 1, 2) rounds. The paper's cap of n - 1
     assumes n >= 3; with fewer vertices it would stop before the
@@ -88,14 +82,11 @@ def bfd(n, adj, s):
         i = i + 1
         changed = _dijkstra_scan(n, adj, d, last, work)
 
-    # detect any negative cycle reachable from s
+    # A negative cycle is reachable from s: distances are undefined,
+    # but the work done is still a valid score.
     if changed:
-        raise NegativeCycleError(
-            f"negative cycle reachable from source {s} "
-            f"(n = {n}, rounds = {max_rounds})"
-        )
-
-    return (d, work)
+        return None, work, True
+    return d, work, False
 
 
 def _dijkstra_scan(n, adj, d, last, work):
