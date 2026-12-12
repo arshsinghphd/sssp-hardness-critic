@@ -117,13 +117,17 @@ def random_graph(n, m, k, *, seed=None):
     # whole graph.
     rng = random.Random(seed)
 
+    # randomized method for finding a negative cycle free graph
     for _ in range(MAX_ATTEMPTS):
         # Distinct potentials; the range lets gaps reach |W_MIN|.
         p = rng.sample(range(max(n, abs(W_MIN) + 1)), n)
         backbone = _random_tree(n, rng)
         negative = _choose_negative(n, m, k, p, backbone, rng)
-        if negative is not None:
-            break
+        if negative is None:    # reassign p
+            continue
+        else:
+            break               # found graph
+
     else:
         raise ValueError(
             f"could not place k = {k} negative edges among m = {m} "
@@ -131,7 +135,7 @@ def random_graph(n, m, k, *, seed=None):
             f"try a smaller k or a larger m"
         )
 
-    pairs = backbone | negative
+    pairs = backbone.union(negative)
     _fill_pairs(n, m, pairs, rng)
     return _assign_weights(pairs, negative, p, rng)
 
@@ -180,7 +184,8 @@ def _choose_negative(n, m, k, p, backbone, rng):
     need = k - len(inside)
     room = m - (n - 1)
     if need > min(room, len(outside)):
-        return None
+        return None  # there are not enough uphill vertices to find
+                     # k negative edges. Redo the assignment of p
     return set(inside).union(rng.sample(outside, need))
 
 
@@ -207,9 +212,11 @@ def _assign_weights(pairs, negative, p, rng):
         g = p[v] - p[u]
         if (u, v) in negative:
             w = rng.randint(max(W_MIN, -g), -1)
-        elif g > 0:
+        elif g > 0:     # uphill, positive weight required
             w = rng.randint(0, W_MAX)
-        else:
+        else:   # downhill, positive weight required,
+                # large enough that negative cycle is not formed with
+                # the reverse edge
             w = rng.randint(-g, max(W_MAX, -g))
         edges.append((u, v, w))
     return edges
