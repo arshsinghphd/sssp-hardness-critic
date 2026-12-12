@@ -51,6 +51,11 @@ def bfd(n, adj, s):
             "relaxations": number of edges (u, v) checked for whether
                 they lower the tentative distance d(v).
             "updates": number of relaxations that lowered d(v).
+            "heapified": number of entries placed in the heap by
+                heapify at the start of each round.
+            "pops": number of heap pops, including outdated entries
+                that are popped and skipped.
+            "pushes": number of heap pushes during rounds.
         has_negative_cycle: True if a negative cycle is reachable
             from s, detected when the last allowed round still
             changes a distance; False otherwise.
@@ -72,7 +77,8 @@ def bfd(n, adj, s):
     d = [float('inf')] * n
     last = [None] * n
     d[s] = 0
-    work = {"rounds": 0, "scans": 0, "relaxations": 0, "updates": 0}
+    work = {"rounds": 0, "scans": 0, "relaxations": 0, "updates": 0,
+            "heapified": 0, "pops": 0, "pushes": 0}
 
     # rounds
     i = 0
@@ -128,10 +134,12 @@ def _dijkstra_scan(n, adj, d, last, work):
         if d[v] < float('inf'):
             H.append((d[v], v))
     heapq.heapify(H)
+    work["heapified"] += len(H)
 
     # scanning
     while H:
         dv, u = heapq.heappop(H)
+        work["pops"] += 1  # counted before the skip: every pop costs
         if u in S or dv != d[u]:  # outdated entry, skip
             continue
         S.add(u)
@@ -148,5 +156,6 @@ def _dijkstra_scan(n, adj, d, last, work):
                 changed = True
                 if v not in S:
                     heapq.heappush(H, (d[v], v))
+                    work["pushes"] += 1
 
     return changed
