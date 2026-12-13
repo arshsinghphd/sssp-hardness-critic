@@ -64,6 +64,11 @@ K_EDGES = [1/512, 3/1024, 1/256, 3/512, 1/128, 3/256, 1/64, 3/128,
 
 SIZES = [32, 48, 64, 96, 128, 192, 256, 384, 512]
 
+# Range for the weights a mutation writes. It matches the -1000 to 1000
+# range that random_graph uses for n up to 1001.
+W_LOW = -1000
+W_HIGH = 1000
+
 
 def m_bin(n, m):
     """Return the index of the m/n bin holding m, from M_EDGES."""
@@ -212,6 +217,67 @@ def mutate(n, edges, rng):
     Returns:
         A new edge list with one change applied.
     """
+    kinds = [_remove_edge, _add_edge, _change_weight, _flip_sign]
+    rng.shuffle(kinds)  # a random order; the first kind that applies wins
+    for kind in kinds:
+        child = kind(n, edges, rng)
+        if child is not None:
+            return child
+    raise RuntimeError("no mutation applies to this graph")
+
+
+def _remove_edge(n, edges, rng):
+    """Return a copy without one random edge, or None if there are none."""
+    if not edges:
+        return None
+    i = rng.randrange(len(edges))
+    return [*edges[:i], *edges[i + 1:]]
+
+
+def _add_edge(n, edges, rng):
+    """Return a copy with one edge on a random missing pair.
+
+    Returns None if every ordered pair of distinct vertices already has
+    an edge.
+    """
+    if len(edges) >= n * (n - 1):
+        return None
+    taken = {(u, v) for u, v, _ in edges}
+    while True:
+        u = rng.randrange(n)
+        v = rng.randrange(n)
+        if u != v and (u, v) not in taken:
+            break
+    w = rng.randint(W_LOW, W_HIGH)
+    return [*edges, (u, v, w)]
+
+
+def _change_weight(n, edges, rng):
+    """Return a copy with one random edge given a different weight.
+
+    Returns None if there are no edges.
+    """
+    if not edges:
+        return None
+    i = rng.randrange(len(edges))
+    u, v, old = edges[i]
+    new = old
+    while new == old:
+        new = rng.randint(W_LOW, W_HIGH)
+    return [*edges[:i], (u, v, new), *edges[i + 1:]]
+
+
+def _flip_sign(n, edges, rng):
+    """Return a copy with one random non-zero weight negated.
+
+    Returns None if every weight is zero, because zero has no sign to flip.
+    """
+    candidates = [i for i, (_, _, w) in enumerate(edges) if w != 0]
+    if not candidates:
+        return None
+    i = rng.choice(candidates)
+    u, v, w = edges[i]
+    return [*edges[:i], (u, v, -w), *edges[i + 1:]]
 
 
 def main(seed):
