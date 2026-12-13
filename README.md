@@ -93,10 +93,10 @@ Following Cherkassky and Goldberg:
    with some potentials. The generator draws distinct potentials,
    which may exclude some graphs (open).
    An edge can be negative only if p(v) > p(u), so negative edges
-   form a DAG and k ≤ n(n − 1)/2.2. **Reachability.** A random tree grown from s makes every vertex
-   reachable, so m ≥ n − 1. Cherkassky and Goldberg use a Hamiltonian
-   cycle instead. Uphill edges of the tree are used first as
-   negatives, since that adds no edges.
+   form a DAG and k ≤ n(n − 1)/2.
+2. **Reachability.** A random cycle through all vertices makes every
+   vertex reachable from s, so m ≥ n. Uphill edges of the cycle are
+   used first as negatives, since that adds no edges.
 3. **Planted negative cycles,** where wanted: cycles of weight-0
    edges plus one −1 edge. `TODO`: count, length, and how they
    count toward k.
