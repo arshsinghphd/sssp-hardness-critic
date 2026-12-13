@@ -5,13 +5,12 @@
 
 ## Summary
 
-Which graphs are hardest for a negative-weight shortest-path
-algorithm, and can a small neural network learn to find them? A
-search edits graphs to make them harder, guided by a learned **edge
-critic** that predicts how much work one edge adds.
+I want to find which graphs are hardest for a shortest-path algorithm
+that allows negative weights. A search changes graphs step by step to
+make them harder. A small neural network, the **edge critic**,
+predicts how much each change adds. My central question: does the
+critic find hard graphs faster than a search without it?
 
-**Central question:** does critic-guided search find harder graphs
-faster than unguided search?
 ## How this project started
 
 It began with a study of Fineman's negative-weight SSSP algorithm
@@ -130,8 +129,8 @@ features. `TODO`: features and model shape.
 
 ## Results
 
-`TODO`: a figure of difficulty over search rounds per method, a
-results table, what the critic learned, and the `fineman.py` check.
+`TODO`: a figure, a results table, what the critic learned, and the
+`fineman.py` check.
 
 ## Limitations
 
