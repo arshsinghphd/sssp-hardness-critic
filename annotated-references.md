@@ -18,7 +18,7 @@ Journal of Discrete Algorithms 42 (2017), 35–44.
 
 **Status:** read (Sections 2, 3, 4, 6, and Fig. 2).
 
-**How we use it:** the definition of the algorithm under study, and
+**How I use it:** the definition of the algorithm under study, and
 the source of every claim about its behaviour.
 
 - **Section 2:** BFD itself: repeated Dijkstra rounds without
@@ -51,7 +51,7 @@ Weights in Õ(mn^(8/9)) Time.*
 **Status:** read (earlier line-by-line study; implemented as
 `fineman.py`).
 
-**How we use it:**
+**How I use it:**
 
 - The project's origin story in the README: betweenness as a way to
   think about SSSP difficulty.
@@ -71,12 +71,13 @@ algorithms.* Mathematical Programming 85 (1999), 277–311.
 
 **Status:** partly read (generator description only).
 
-**How we use it:** the standard recipe that `random_graph` follows, so
+**How I use it:** the standard recipe that `random_graph` follows, so
 the generator can be cited rather than presented as homemade.
 
 - **Skeleton without negative cycles:** SPRAND builds a Hamiltonian
   cycle through all vertices, then adds m − n random arcs. The cycle
-  guarantees reachability from the source.
+  guarantees reachability from the source. My generator grows a random
+  tree instead, which also guarantees reachability.
 - **Planted negative cycles:** vertex-disjoint cycles where every arc
   has length 0 except one of length −1, so each cycle totals −1.
   Families vary the count and size (none, one 3-arc cycle, many 3-arc
@@ -93,11 +94,14 @@ the generator can be cited rather than presented as homemade.
 J.-B. Mouret, J. Clune. *Illuminating search spaces by mapping
 elites.* [arXiv:1504.04909](https://arxiv.org/abs/1504.04909)
 
-**Status:** used in the earlier project; not re-read for this one.
+**Status:** used in the earlier project; not re-read for this one. The
+run counts and grid sizes cited in the ROADMAP are not yet checked
+against the paper.
 
-**How we use it:** the search method (Part C of the roadmap). The
-(m/n, k/n) plane, plus a "negative cycle: yes/no" axis, is cut into
-cells, each keeping its hardest graph. All three searches (random,
+**How I use it:** the search method (Part C of the roadmap). The
+(m/n, k/n) plane is cut into cells, each keeping its hardest graph.
+The first pass uses only this plane; a "negative cycle: yes/no" axis
+is added in a later pass. All three searches (random,
 rule, critic) share the same loop and differ only in how they choose
 a mutation.
 
@@ -106,9 +110,10 @@ a mutation.
 T. H. Cormen, C. E. Leiserson, R. L. Rivest, C. Stein.
 *Introduction to Algorithms*, 4th ed. MIT Press, 2022.
 
-**Status:** standard reference.
+**Status:** standard reference. The section and lemma numbers below
+are not yet checked against the 4th edition.
 
-**How we use it:**
+**How I use it:**
 
 - **Section 20.1:** adjacency-list representation (`to_adj`).
 - **Section 22.1:** Bellman–Ford, the reference implementation
@@ -135,7 +140,7 @@ Single-Source Shortest Paths in Near-linear Time.*
 
 **Status:** partly read (Section 3).
 
-**How we use it:** context only. Later work restructures BFD and uses
+**How I use it:** context only. Later work restructures BFD and uses
 η, which counts every negative edge on a shortest path, including the
 first and last. So η ≥ neg(G). The README notes the difference and
 explains why this project follows the BFD paper's neg.
@@ -149,7 +154,7 @@ evaluation.* ACM Journal of Experimental Algorithmics 14 (2009).
 
 **Status:** abstract only.
 
-**How we use it:**
+**How I use it:**
 
 - Framing: the problem is stated as "find a negative cycle or present
   a short proof that none exists," which supports including
@@ -169,7 +174,7 @@ K. Chatterjee et al. *Approximating the minimum cycle mean.*
 
 **Status:** one passage only.
 
-**How we use it:** a theory-side statement that SSSP in full
+**How I use it:** a theory-side statement that SSSP in full
 generality also demands detecting a negative cycle reachable from the
 source. Supports the same scoping decision as the entry above.
 
@@ -226,7 +231,7 @@ experiments on graphs that contain them. Their algorithm detects a
 cycle by counting distance improvements per vertex and reporting one
 when a count exceeds the number of vertices.
 
-**How we use it:**
+**How I use it:**
 
 - **Prior art for hard instances.** The BAD graphs are known
   adversarial inputs for Bellman–Ford variants. Compare the search's
