@@ -76,8 +76,8 @@ the generator can be cited rather than presented as homemade.
 
 - **Skeleton without negative cycles:** SPRAND builds a Hamiltonian
   cycle through all vertices, then adds m − n random arcs. The cycle
-  guarantees reachability from the source. My generator grows a random
-  tree instead, which also guarantees reachability.
+  guarantees reachability from the source. My generator also uses a
+  random cycle through all vertices, so the same guarantee holds.
 - **Planted negative cycles:** vertex-disjoint cycles where every arc
   has length 0 except one of length −1, so each cycle totals −1.
   Families vary the count and size (none, one 3-arc cycle, many 3-arc
