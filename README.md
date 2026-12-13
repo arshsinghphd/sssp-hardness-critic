@@ -77,9 +77,7 @@ relaxations + (pops + pushes) × max(1, ⌈log₂ n⌉) + heapified + rounds.
 
 **Negative cycles are included.** Solving SSSP means returning either
 the distances or "a negative cycle is reachable" (CLRS, Section
-22.1). The literature has both conventions: Cherkassky and Goldberg
-(1999) plant cycles; Cassis et al. (2025) avoid them.
-
+22.1).
 `random_graph(n, m, k, seed=...)` gives a simple graph with exactly
 m edges, k negative, reproducible from its arguments. Weights are
 integers in [−1000, 1000] (for n ≤ 1001), so comparisons are exact.
@@ -108,7 +106,9 @@ Graphs are binned by m/n, k/n, and whether they have a negative
 cycle; each bin keeps its hardest graph. The searches differ only in
 how they choose mutations: **random**, a **hand-written rule**
 (`TODO`: e.g. lengthen chains of negative edges mid-path), or the
-**critic**.
+**critic**. Each step mutates a random elite. A child with a negative
+cycle or unreachable vertex is discarded and retried; only valid
+children count.
 
 ### Edge critic
 
