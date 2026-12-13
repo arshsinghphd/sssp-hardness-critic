@@ -11,6 +11,7 @@ __pycache__/
 .DS_Store
 
 # Large generated outputs (scored graphs, logs)
+runs/
 
 # Utility files
 time_it*
