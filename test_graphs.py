@@ -12,10 +12,14 @@ from graphs import W_MIN, bellman_ford, random_graph, to_adj
 
 
 def random_request(seed):
-    """Return a valid random (n, m, k) for testing."""
+    """Return a valid random (n, m, k) for testing.
+
+    A cycle needs n edges when n >= 2. With n = 1 there are no edges.
+    """
     rng = random.Random(seed)
     n = rng.randint(1, 12)
-    m = rng.randint(n - 1, n * (n - 1))
+    min_m = n if n > 1 else 0
+    m = rng.randint(min_m, n * (n - 1))
     k = rng.randint(0, min(m, n * (n - 1) // 2))
     return n, m, k
 
@@ -81,6 +85,19 @@ class TestRandomGraph(unittest.TestCase):
                     if w < 0:
                         self.assertGreaterEqual(w, W_MIN)
 
+    def test_minimum_edges_form_a_cycle(self):
+        """With m = n and k = 0, every vertex has one in- and one out-edge."""
+        for n in range(2, 9):
+            with self.subTest(n=n):
+                edges = random_graph(n, n, 0, seed=n)
+                out_deg = [0] * n
+                in_deg = [0] * n
+                for u, v, _ in edges:
+                    out_deg[u] += 1
+                    in_deg[v] += 1
+                self.assertEqual(out_deg, [1] * n)
+                self.assertEqual(in_deg, [1] * n)
+
     def test_same_seed_same_graph(self):
         """The same arguments and seed give the same graph."""
         for seed in range(20):
@@ -92,16 +109,16 @@ class TestRandomGraph(unittest.TestCase):
     def test_tiny_graphs(self):
         """n = 1 and n = 2 work at the edges of the allowed ranges."""
         self.assertEqual(random_graph(1, 0, 0, seed=0), [])
-        edges = random_graph(2, 1, 0, seed=0)
-        self.assertEqual([(u, v) for u, v, _ in edges], [(0, 1)])
-        self.assertGreaterEqual(edges[0][2], 0)
+        edges = random_graph(2, 2, 0, seed=0)
+        self.assertEqual(sorted((u, v) for u, v, _ in edges),
+                         [(0, 1), (1, 0)])
         edges = random_graph(2, 2, 1, seed=0)
         self.assertEqual(sum(1 for *_, w in edges if w < 0), 1)
 
     def test_impossible_requests_raise(self):
         """Arguments outside the documented bounds raise ValueError."""
         n = 5
-        for m, k in [(3, 0),     # m < n - 1
+        for m, k in [(3, 0),     # m < n, so the cycle cannot close
                      (21, 0),    # m > n(n - 1) = 20
                      (6, 7),     # k > m
                      (15, 11),   # k > n(n - 1)/2 = 10
@@ -109,6 +126,11 @@ class TestRandomGraph(unittest.TestCase):
             with self.subTest(m=m, k=k):
                 with self.assertRaises(ValueError):
                     random_graph(n, m, k, seed=0)
+
+    def test_two_vertices_need_two_edges(self):
+        """With n = 2, a single edge cannot form the required cycle."""
+        with self.assertRaises(ValueError):
+            random_graph(2, 1, 0, seed=0)
 
 
 if __name__ == "__main__":
