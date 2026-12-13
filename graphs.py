@@ -91,15 +91,16 @@ def random_graph(n, m, k, *, seed=None):
         ValueError: if the request is impossible, that is, if either
             of these fails:
                 0 <= k <= min(m, n(n - 1)/2)
-                n - 1 <= m <= n(n - 1)
+                n <= m <= n(n - 1)   (for n >= 2; n = 1 needs m = 0)
             Also if MAX_ATTEMPTS potentials and backbones all leave
             too few uphill pairs to place k negative edges within m
             edges; this can happen when k is close to m.
     """
-    if m < n - 1:
+    min_m = n if n > 1 else 0   # a cycle on n >= 2 vertices has n edges
+    if m < min_m:
         raise ValueError(
-            f"need m >= n - 1 = {n - 1} so every vertex is reachable "
-            f"from 0, got m = {m}"
+            f"need m >= {min_m} so the cycle reaches every vertex, "
+            f"got m = {m}"
         )
     if m > n * (n - 1):
         raise ValueError(
@@ -121,7 +122,7 @@ def random_graph(n, m, k, *, seed=None):
     for _ in range(MAX_ATTEMPTS):
         # Distinct potentials; the range lets gaps reach |W_MIN|.
         p = rng.sample(range(max(n, abs(W_MIN) + 1)), n)
-        backbone = _random_tree(n, rng)
+        backbone = _random_cycle(n, rng)
         negative = _choose_negative(n, m, k, p, backbone, rng)
         if negative is None:    # reassign p
             continue
@@ -140,21 +141,19 @@ def random_graph(n, m, k, *, seed=None):
     return _assign_weights(pairs, negative, p, rng)
 
 
-def _random_tree(n, rng):
-    """Return the n - 1 pairs of a random tree rooted at vertex 0.
+def _random_cycle(n, rng):
+    """Return the n pairs of a random cycle through all vertices.
 
-    Vertices 1 to n - 1 join in random order, each with an edge from
-    a vertex chosen uniformly among those already joined, so every
-    vertex is reachable from 0.
+    Vertex 0 comes first, the others follow in random order, and the
+    last one links back to 0. Every vertex is reachable from 0.
+    With n = 1 there are no edges, so the cycle is empty.
     """
-    order = list(range(1, n))
-    rng.shuffle(order)
-    reached = [0]
-    tree = set()
-    for v in order:
-        tree.add((rng.choice(reached), v))
-        reached.append(v)
-    return tree
+    if n == 1:
+        return set()
+    rest = list(range(1, n))
+    rng.shuffle(rest)
+    order = [0] + rest
+    return {(order[i], order[(i + 1) % n]) for i in range(n)}
 
 
 def _choose_negative(n, m, k, p, backbone, rng):
@@ -164,8 +163,8 @@ def _choose_negative(n, m, k, p, backbone, rng):
     adds no edge. If there are at least k of them, k are chosen at
     random. Otherwise all of them are used, and the rest are chosen at
     random from uphill pairs outside the backbone; each of those adds
-    an edge, so at most m - (n - 1) can be new. Returns None if there
-    is not enough room or not enough uphill pairs.
+    an edge, so at most m - n can be new. Returns None if there is not
+    enough room or not enough uphill pairs.
 
     Note that negatives therefore land on backbone edges whenever the
     backbone has enough uphill edges.
@@ -182,7 +181,7 @@ def _choose_negative(n, m, k, p, backbone, rng):
     # edges. Each new edge must fit within m, and outside must have
     # enough pairs.
     need = k - len(inside)
-    room = m - (n - 1)
+    room = m - n
     if need > min(room, len(outside)):
         return None  # there are not enough uphill vertices to find
                      # k negative edges. Redo the assignment of p
