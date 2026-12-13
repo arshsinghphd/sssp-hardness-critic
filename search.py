@@ -83,9 +83,17 @@ def grid_fill(n, seed):
         None if the cell is empty.
     """
     grid = {}
-    for m_index in range(6):
-        for k_index in :      # which k bins? (see question 1)
-            m = ____________              # a count of edges in this m bin
-            k = ____________              # a count of negatives in this k bin
-            ...                           # call random_graph, store the result
+    for m_index in range(M_BINS):
+        m = n * 2 ** m_index  # the smallest m in this m/n bin
+        for k_index in [None, *range(0, 5)]:
+            if k_index is None:
+                k = 0
+            else:
+                # the smallest k whose k/n falls in this bin
+                k = max(K_MIN, math.ceil(2 ** k_index * n * K_MIN / N_MAX))
+            cell = (m_index, k_index)
+            try:
+                grid[cell] = random_graph(n, m, k, seed=seed)
+            except ValueError:
+                grid[cell] = None  # impossible request: leave the cell empty
     return grid
