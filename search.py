@@ -102,5 +102,5 @@ def grid_fill(n, seed):
             try:
                 grid[cell] = random_graph(n, m, k, seed=seed)
             except ValueError:
-                grid[cell] = None  # safety net for any other impossible request
+                grid[cell] = None  # for any other impossible request
     return grid
