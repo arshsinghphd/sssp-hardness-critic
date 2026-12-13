@@ -143,9 +143,11 @@ k close to m on sparse graphs can fail.
 ## Repository
 
 `bfd.py` (BFD), `metrics.py` (search score), `graphs.py` (helpers,
-reference Bellman–Ford, generator), `test_bfd.py`, `test_graphs.py`,
+reference Bellman–Ford, generator), `search.py` (cell lookup, grid fill), `test_bfd.py`, `test_graphs.py`,
+`test_search.py`,
 `ROADMAP.md`, `annotated-references.md`. Run tests with
-`python -m unittest` (Python 3.14).
+`python -m unittest` for `test_bfd.py` and `test_graphs.py`, and
+`pytest test_search.py` for the grid tests (Python 3.14).
 
 ## References
 
