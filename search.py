@@ -48,7 +48,7 @@ import sys
 from bfd import bfd
 from graphs import random_graph, to_adj
 from metrics import ram_cost
-from storage import run_folder, save_elites, write_summary
+from storage import load_elites, run_folder, save_elites, write_summary
 
 # Lower edges of the m/n bins, in increasing order. The last bin is open
 # above. Built from powers of 2 and 1.5 times powers of 2.
@@ -280,7 +280,116 @@ def _flip_sign(n, edges, rng):
     return [*edges[:i], (u, v, -w), *edges[i + 1:]]
 
 
-def main(seed):
+CHECKPOINT_EVERY = 10_000
+USAGE = (
+    "usage:\n"
+    "  python search.py start SEED\n"
+    "  python search.py random N SEED BUDGET"
+)
+
+
+def all_cells():
+    """Return every cell label in the grid, filled or empty."""
+    return [(m_index, j)
+            for m_index in range(M_BINS)
+            for j in [None, *range(len(K_EDGES))]]
+
+
+def reachable_from_source(n, edges):
+    """Return True if every vertex can be reached from vertex 0."""
+    adj = to_adj(n, edges)
+    seen = {0}
+    stack = [0]
+    while stack:
+        u = stack.pop()
+        for v, _ in adj[u]:
+            if v not in seen:
+                seen.add(v)
+                stack.append(v)
+    return len(seen) == n
+
+
+def cell_of(n, edges):
+    """Return the (m bin, k bin) cell label for a graph."""
+    m = len(edges)
+    k = sum(1 for _, _, w in edges if w < 0)
+    return m_bin(n, m), k_bin(n, k)
+
+
+def make_elite(n, edges, score, seed):
+    """Return the elite record for a graph and its score."""
+    return {
+        "n": n,
+        "m": len(edges),
+        "k": sum(1 for _, _, w in edges if w < 0),
+        "score": score,
+        "seed": seed,
+        "edges": edges,
+    }
+
+
+def checkpoint(elites, folder):
+    """Save the grid and its summary, replacing the last checkpoint."""
+    full = {cell: elites.get(cell) for cell in all_cells()}
+    save_elites(f"{folder}/grid.json", full)
+    write_summary(f"{folder}/grid_summary.csv", full)
+
+
+def search_random(n, seed, budget, start, folder):
+    """Mutate random elites until budget valid children have been scored.
+
+    A child is valid when it has at least n edges, every vertex is
+    reachable from vertex 0, and it has no negative cycle. Invalid
+    children are discarded and do not count toward the budget. A valid
+    child replaces the elite in its cell when its score is higher.
+
+    Args:
+        n: The number of vertices.
+        seed: The seed for the random generator used by the search.
+        budget: The number of valid children to score.
+        start: The starting elites, as a dict from cell to elite record.
+            Empty cells are absent.
+        folder: The run folder for the checkpoints.
+
+    Returns:
+        The final elites, as a dict from cell to elite record.
+    """
+    if not start:
+        raise ValueError("the starting grid has no elites")
+    rng = random.Random(seed)
+    elites = dict(start)
+    filled = list(elites)
+    valid = 0
+    while valid < budget:
+        parent = elites[rng.choice(filled)]
+        child = mutate(n, parent["edges"], rng)
+        if len(child) < n or not reachable_from_source(n, child):
+            continue  # below the grid's first row, or a vertex is cut off
+        score, has_negative_cycle = score_graph(n, child)
+        if has_negative_cycle:
+            continue
+        valid += 1
+        cell = cell_of(n, child)
+        current = elites.get(cell)
+        if current is None:
+            filled.append(cell)
+        if current is None or score > current["score"]:
+            elites[cell] = make_elite(n, child, score, seed)
+        if valid % CHECKPOINT_EVERY == 0:
+            checkpoint(elites, folder)
+    checkpoint(elites, folder)
+    return elites
+
+
+def run_random(n, seed, budget):
+    """Run the random-mutation search from the saved starting grid."""
+    start = load_elites(f"runs/start_n{n}_seed{seed}/grid.json")
+    folder = run_folder("runs", "random", n, seed)
+    search_random(n, seed, budget, start, folder)
+    print(f"Saved {folder}")
+
+
+def build_start_grids(seed):
     """Build and save the starting grid for every size."""
     for n in SIZES:
         elites = build_elites(n, seed)
@@ -290,5 +399,15 @@ def main(seed):
         print(f"Saved {folder}")
 
 
+def main(argv):
+    """Run the command line: build the starting grids, or run a search."""
+    if len(argv) == 2 and argv[0] == "start":
+        build_start_grids(int(argv[1]))
+    elif len(argv) == 4 and argv[0] == "random":
+        run_random(int(argv[1]), int(argv[2]), int(argv[3]))
+    else:
+        raise SystemExit(USAGE)
+
+
 if __name__ == "__main__":
-    main(int(sys.argv[1]))
+    main(sys.argv[1:])
