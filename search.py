@@ -40,21 +40,22 @@ Justification:
    apply.
 """
 
-K_MIN = 1    # smallest k >= 1 that falls in a doubling bin;
-             # k = 0 has its own bin.
-N_MAX = 512  # largest size; sets the lowest k/n bin edge, K_MIN / N_MAX
-M_BINS = 6   # m/n bins 0 to 5; bin 5 is [32, inf)
-
-
 import math
 
 from graphs import random_graph
+
+K_MIN = 1    # smallest k >= 1 that falls in a doubling bin;
+             # k = 0 has its own bin.
+N_MAX = 512  # largest size; sets the lowest k/n bin edge, K_MIN / N_MAX
+M_TOP = 5    # index of the top m/n bin, [32, inf); fixed, not derived from n
+M_BINS = M_TOP + 1
+K_TOP = 4    # index of the top k/n bin; placeholder until decided
 
 
 def m_bin(n, m):
     """Return the doubling bin of m/n: 0 for [1, 2), 1 for [2, 4), ..."""
     index = int(math.floor(math.log2(m / n)))  # m >= n, so m/n >= 1
-    return min(index, 5)  # index 5 is the top bin, [32, inf)
+    return min(index, M_TOP)  # M_TOP is the top bin, [32, inf)
 
 
 def k_bin(n, k):
@@ -85,15 +86,21 @@ def grid_fill(n, seed):
     grid = {}
     for m_index in range(M_BINS):
         m = n * 2 ** m_index  # the smallest m in this m/n bin
-        for k_index in [None, *range(0, 5)]:
+        for k_index in [None, *range(0, K_TOP + 1)]:
+            cell = (m_index, k_index)
             if k_index is None:
                 k = 0
             else:
-                # the smallest k whose k/n falls in this bin
-                k = max(K_MIN, math.ceil(2 ** k_index * n * K_MIN / N_MAX))
-            cell = (m_index, k_index)
+                # the smallest whole k whose k/n falls in this bin
+                k = math.ceil(2 ** k_index * n * K_MIN / N_MAX)
+                if k_bin(n, k) != k_index:
+                    grid[cell] = None  # no whole k fits this bin for this n
+                    continue
+            if k > m:
+                grid[cell] = None  # impossible: more negative edges than edges
+                continue
             try:
                 grid[cell] = random_graph(n, m, k, seed=seed)
             except ValueError:
-                grid[cell] = None  # impossible request: leave the cell empty
+                grid[cell] = None  # safety net for any other impossible request
     return grid
