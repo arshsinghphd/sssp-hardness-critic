@@ -11,17 +11,15 @@ search edits graphs to make them harder, guided by a learned **edge
 critic** that predicts how much work one edge adds.
 
 **Central question:** does critic-guided search find harder graphs
-faster than unguided search? A negative answer is still a finding.
-
+faster than unguided search?
 ## How this project started
 
 It began with a study of Fineman's negative-weight SSSP algorithm
 ([arXiv:2311.02520](https://arxiv.org/abs/2311.02520)), implemented
 as `fineman.py`, and the idea of measuring difficulty through
-*betweenness*. Fineman's speedup appears only on enormous graphs, so
+*betweenness*. Its speedup needs enormous graphs, so
 the target moved to the practical hybrid Bellman–Ford–Dijkstra
-algorithm (BFD) of Dinitz and Itzhak. A later check asks whether
-BFD-hard graphs are also betweenness-hard.
+algorithm (BFD) of Dinitz and Itzhak.
 
 ## Background
 
@@ -49,8 +47,8 @@ allows 3 rounds, but BFD takes 2:
 ```
 
 The edge a → b lowers b's distance *before* b is taken, so nothing
-waits. Actual work depends on the order Dijkstra takes vertices,
-which a critic may capture better than the bound.
+waits. Actual work depends on vertex order, which a critic may
+capture better than the bound.
 
 **A known worst case** (Section 6): a path
 s → v₀ → … → v_k → v with edges of weight −2, plus edges s → v_i of
@@ -70,10 +68,11 @@ cycle, `dist` is `None` but the work is still returned.
 
 ### Difficulty score
 
-`bfd` counts rounds, scans, relaxations, and updates. Rounds cannot
-be the score: a reachable negative cycle always forces the maximum
-number of rounds (Fact 3.1(3)), so such graphs would tie.
-`TODO`: choose among the other three, and justify it.
+`bfd` reports raw operation counts. Rounds cannot be the score: a
+reachable negative cycle forces the maximum number of rounds
+(Fact 3.1(3)), so such graphs would tie. The score is the pessimistic
+RAM-model cost (CLRS, Section 2.2), computed in `metrics.py`:
+relaxations + (pops + pushes) × max(1, ⌈log₂ n⌉) + heapified + rounds.
 
 ### Graphs
 
@@ -84,20 +83,20 @@ the distances or "a negative cycle is reachable" (CLRS, Section
 
 `random_graph(n, m, k, seed=...)` gives a simple graph with exactly
 m edges, k negative, reproducible from its arguments. Weights are
-integers in [−1000, 1000], so comparisons are exact (floats could
-make a zero-weight cycle look negative). Following Cherkassky and
-Goldberg:
+integers in [−1000, 1000] (for n ≤ 1001), so comparisons are exact.
+Following Cherkassky and Goldberg:
 
 1. **Skeleton without negative cycles.** Each vertex gets a distinct
    integer p(v), each edge a weight w′ ≥ 0, and
    w(u, v) = w′(u, v) + p(u) − p(v). Around a cycle the p terms
-   cancel, so no cycle is negative; by Johnson's reweighting (CLRS,
-   Section 23.3), every graph without a negative cycle has this form.
+   cancel, so no cycle is negative. By Johnson's reweighting (CLRS,
+   Section 23.3), every graph without a negative cycle has this form
+   with some potentials. The generator draws distinct potentials,
+   which may exclude some graphs (open).
    An edge can be negative only if p(v) > p(u), so negative edges
-   form a DAG and k ≤ n(n − 1)/2. Downhill edges must cost at least
-   their drop, w ≥ p(u) − p(v).
-2. **Reachability.** A random tree grown from s makes every vertex
-   reachable, so m ≥ n − 1. Its uphill edges are used first as
+   form a DAG and k ≤ n(n − 1)/2.2. **Reachability.** A random tree grown from s makes every vertex
+   reachable, so m ≥ n − 1. Cherkassky and Goldberg use a Hamiltonian
+   cycle instead. Uphill edges of the tree are used first as
    negatives, since that adds no edges.
 3. **Planted negative cycles,** where wanted: cycles of weight-0
    edges plus one −1 edge. `TODO`: count, length, and how they
@@ -121,13 +120,13 @@ features. `TODO`: features and model shape.
 ### Evaluation
 
 - The critic is tested on held-out graphs (split by graph).
-- Searches run over several seeds, reporting spread and averages.
-  `TODO`: seeds, sizes, budgets.
+- Sizes are n = 32 to 512 (powers of 2). Searches run over 5 to 10
+  seeds, reporting spread and averages. `TODO`: mutations per run.
 - **Known hard instances as ground truth.** The contribution is the
   search method, not new hard graphs. The Section 6 graph and the
-  BAD instances (pathological for Bellman–Ford variants; see Cassis
+  BAD instances (see Cassis
   et al.) allow sharper tests: does critic-guided search reach them
-  in fewer BFD calls, and does it rediscover their structure?
+  in fewer BFD calls?
 
 ## Results
 
@@ -144,13 +143,14 @@ k close to m on sparse graphs can fail.
 
 ## Repository
 
-`bfd.py` (BFD), `graphs.py` (helpers, reference Bellman–Ford,
-generator), `test_bfd.py`, `test_graphs.py`, `ROADMAP.md`,
-`REFERENCES.md`. Run tests with `python -m unittest` (Python 3.14).
+`bfd.py` (BFD), `metrics.py` (search score), `graphs.py` (helpers,
+reference Bellman–Ford, generator), `test_bfd.py`, `test_graphs.py`,
+`ROADMAP.md`, `annotated-references.md`. Run tests with
+`python -m unittest` (Python 3.14).
 
 ## References
 
-Full citations and notes are in `REFERENCES.md`. Main sources:
+Full notes: `annotated-references.md`. Main sources:
 Dinitz and Itzhak (2017,
 [doi](https://doi.org/10.1016/j.jda.2017.01.001)); Cherkassky and
 Goldberg (1999, [doi](https://doi.org/10.1007/s101070050058));
