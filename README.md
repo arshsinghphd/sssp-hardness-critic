@@ -119,7 +119,8 @@ features. `TODO`: features and model shape.
 ### Evaluation
 
 - The critic is tested on held-out graphs (split by graph).
-- Sizes are n = 32 to 512 (powers of 2). Searches run over 5 to 10
+- Sizes are n = 32, 48, 64, 96, 128, 192, 256, 384, 512 (powers of 2 and
+  1.5 steps). Searches run over 5 to 10
   seeds, reporting spread and averages. `TODO`: mutations per run.
 - **Known hard instances as ground truth.** The contribution is the
   search method, not new hard graphs. The Section 6 graph and the
