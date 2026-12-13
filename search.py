@@ -40,7 +40,9 @@ Justification:
    apply.
 """
 
+import bisect
 import math
+import random
 import sys
 
 from bfd import bfd
@@ -48,34 +50,76 @@ from graphs import random_graph, to_adj
 from metrics import ram_cost
 from storage import run_folder, save_elites, write_summary
 
-K_MIN = 1    # smallest k >= 1 that falls in a doubling bin;
-             # k = 0 has its own bin.
-N_MAX = 512  # largest size; sets the lowest k/n bin edge, K_MIN / N_MAX
-M_TOP = 5    # index of the top m/n bin, [32, inf); fixed, not derived from n
-M_BINS = M_TOP + 1
-K_TOP = 4    # index of the top k/n bin; placeholder until decided
+# Lower edges of the m/n bins, in increasing order. The last bin is open
+# above. Built from powers of 2 and 1.5 times powers of 2.
+M_EDGES = [1, 3/2, 2, 3, 4, 6, 8, 12, 16, 24, 32, 48, 64, 96, 128,
+           192, 256, 384]
+M_BINS = len(M_EDGES)
+
+# Lower edges of the k/n bins, in increasing order. The last bin is open
+# above. Built from powers of 2 and 1.5 times powers of 2.
+K_EDGES = [1/512, 3/1024, 1/256, 3/512, 1/128, 3/256, 1/64, 3/128,
+           1/32, 3/64, 1/16, 3/32, 1/8, 3/16, 1/4, 3/8, 1/2, 3/4,
+           1, 3/2, 2, 3, 4, 6, 8, 12, 16, 24, 32, 48, 64, 96, 128, 192]
+
+SIZES = [32, 48, 64, 96, 128, 192, 256, 384, 512]
 
 
 def m_bin(n, m):
-    """Return the doubling bin of m/n: 0 for [1, 2), 1 for [2, 4), ..."""
-    index = int(math.floor(math.log2(m / n)))  # m >= n, so m/n >= 1
-    return min(index, M_TOP)
+    """Return the index of the m/n bin holding m, from M_EDGES."""
+    return bisect.bisect_right(M_EDGES, m / n) - 1
+
+
+def m_range(n, i):
+    """Return (low, high) whole-number m values in m bin i.
+
+    The range is capped by n(n - 1), the most edges a simple graph can have.
+    If the range is empty, low is greater than high.
+    """
+    low = math.ceil(M_EDGES[i] * n)
+    if i + 1 < len(M_EDGES):
+        high = math.ceil(M_EDGES[i + 1] * n) - 1  # stop before the next edge
+    else:
+        high = n * (n - 1)  # the top bin is open above
+    high = min(high, n * (n - 1))
+    return low, high
 
 
 def k_bin(n, k):
-    """Return None for k = 0; otherwise the doubling bin of k/n."""
+    """Return None for k = 0; otherwise the index of the k/n bin holding k.
+
+    Bins are given by K_EDGES. The last bin is open above.
+    """
     if k == 0:
-        return None  # the zero bin: distinct from every doubling bin
-    # starts at K_MIN / N_MAX
-    return int(math.floor(math.log2(k * N_MAX / (n * K_MIN))))
+        return None  # the zero bin: distinct from every k bin
+    return bisect.bisect_right(K_EDGES, k / n) - 1
+
+
+def k_range(n, m, j):
+    """Return (low, high) whole-number k values that fall in k bin j.
+
+    The range is capped by m - 1, because a graph with a cycle through
+    all vertices needs at least one non-negative edge, and by the largest
+    possible k, n(n - 1) / 2. If the range is empty, low is greater than
+    high.
+    """
+    low = math.ceil(K_EDGES[j] * n)
+    if j + 1 < len(K_EDGES):
+        high = math.ceil(K_EDGES[j + 1] * n) - 1  # stop before the next edge
+    else:
+        high = n * (n - 1) // 2  # the top bin is open above
+    high = min(high, m - 1, n * (n - 1) // 2)
+    return low, high
 
 
 def grid_fill(n, seed):
     """Fill the grid with one starting graph per cell.
 
-    For each cell, call random_graph with that cell's m and k, using the
-    same n for every cell. Store the result under the cell label. A cell
-    that cannot be filled is stored as None, so it stays empty.
+    For each cell, choose m at random from its m/n bin, then choose k at
+    random from the whole numbers in its k/n bin, given that m. The zero-k
+    cells use k = 0. The choices use a random generator seeded with seed,
+    so the same seed gives the same grid. A cell that cannot be filled is
+    stored as None, so it stays empty.
 
     Args:
         n: The number of vertices. Every cell in this grid uses it.
@@ -87,22 +131,24 @@ def grid_fill(n, seed):
         for the zero-k cells. Each value is the graph for that cell, or
         None if the cell is empty.
     """
+    rng = random.Random(seed)
     grid = {}
     for m_index in range(M_BINS):
-        m = n * 2 ** m_index  # the smallest m in this m/n bin
-        for k_index in [None, *range(0, K_TOP + 1)]:
-            cell = (m_index, k_index)
-            if k_index is None:
+        low_m, high_m = m_range(n, m_index)
+        for j in [None, *range(len(K_EDGES))]:
+            cell = (m_index, j)
+            if low_m > high_m:
+                grid[cell] = None  # no graph has this many edges
+                continue
+            m = rng.randint(low_m, high_m)
+            if j is None:
                 k = 0
             else:
-                # the smallest whole k whose k/n falls in this bin
-                k = math.ceil(2 ** k_index * n * K_MIN / N_MAX)
-                if k_bin(n, k) != k_index:
-                    grid[cell] = None  # no whole k fits this bin for this n
+                low_k, high_k = k_range(n, m, j)
+                if low_k > high_k:
+                    grid[cell] = None  # no whole k fits this bin for this m
                     continue
-            if k > m:
-                grid[cell] = None  # impossible: more negative edges than edges
-                continue
+                k = rng.randint(low_k, high_k)
             try:
                 grid[cell] = random_graph(n, m, k, seed=seed)
             except ValueError:
@@ -133,7 +179,8 @@ def build_elites(n, seed):
             elites[cell] = None
             continue
         score, has_negative_cycle = score_graph(n, edges)
-        assert not has_negative_cycle, f"unexpected negative cycle in {cell}"
+        if has_negative_cycle:
+            raise RuntimeError(f"unexpected negative cycle in {cell}")
         elites[cell] = {
             "n": n,
             "m": len(edges),
@@ -145,14 +192,37 @@ def build_elites(n, seed):
     return elites
 
 
-def main(n, seed):
-    """Build the starting grid for one size and seed, and save it."""
-    elites = build_elites(n, seed)
-    folder = run_folder("runs", "start", n, seed)
-    save_elites(f"{folder}/grid.json", elites)
-    write_summary(f"{folder}/grid_summary.csv", elites)
-    print(f"Saved {folder}")
+def mutate(n, edges, rng):
+    """Return a copy of a graph with one random change.
+
+    The change is one of four kinds, chosen at random: remove an edge,
+    add an edge, change a weight, or flip a sign. The original edge list
+    is not changed. The function does not check the rules in the module
+    docstring. The caller runs BFD on the copy and discards a child that
+    breaks a rule.
+
+    If the chosen kind cannot apply, for example removing an edge from a
+    graph with no edges, the function chooses another kind.
+
+    Args:
+        n: The number of vertices.
+        edges: The edge list, as (u, v, w) triples.
+        rng: A random.Random instance. The same seed gives the same change.
+
+    Returns:
+        A new edge list with one change applied.
+    """
+
+
+def main(seed):
+    """Build and save the starting grid for every size."""
+    for n in SIZES:
+        elites = build_elites(n, seed)
+        folder = run_folder("runs", "start", n, seed)
+        save_elites(f"{folder}/grid.json", elites)
+        write_summary(f"{folder}/grid_summary.csv", elites)
+        print(f"Saved {folder}")
 
 
 if __name__ == "__main__":
-    main(int(sys.argv[1]), int(sys.argv[2]))
+    main(int(sys.argv[1]))
