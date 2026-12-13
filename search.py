@@ -41,8 +41,12 @@ Justification:
 """
 
 import math
+import sys
 
-from graphs import random_graph
+from bfd import bfd
+from graphs import random_graph, to_adj
+from metrics import ram_cost
+from storage import run_folder, save_elites, write_summary
 
 K_MIN = 1    # smallest k >= 1 that falls in a doubling bin;
              # k = 0 has its own bin.
@@ -55,7 +59,7 @@ K_TOP = 4    # index of the top k/n bin; placeholder until decided
 def m_bin(n, m):
     """Return the doubling bin of m/n: 0 for [1, 2), 1 for [2, 4), ..."""
     index = int(math.floor(math.log2(m / n)))  # m >= n, so m/n >= 1
-    return min(index, M_TOP)  # M_TOP is the top bin, [32, inf)
+    return min(index, M_TOP)
 
 
 def k_bin(n, k):
@@ -71,7 +75,7 @@ def grid_fill(n, seed):
 
     For each cell, call random_graph with that cell's m and k, using the
     same n for every cell. Store the result under the cell label. A cell
-    whose request is impossible is stored as None, so it stays empty.
+    that cannot be filled is stored as None, so it stays empty.
 
     Args:
         n: The number of vertices. Every cell in this grid uses it.
@@ -102,5 +106,53 @@ def grid_fill(n, seed):
             try:
                 grid[cell] = random_graph(n, m, k, seed=seed)
             except ValueError:
-                grid[cell] = None  # for any other impossible request
+                grid[cell] = None  # safety net for any other impossible request
     return grid
+
+
+def score_graph(n, edges):
+    """Run BFD on a graph and return (score, has_negative_cycle).
+
+    The score is the RAM-model cost of the run. The caller decides what
+    to do with a graph that has a negative cycle.
+    """
+    _, work, has_negative_cycle = bfd(n, to_adj(n, edges), 0)
+    return ram_cost(n, work), has_negative_cycle
+
+
+def build_elites(n, seed):
+    """Return the starting grid as elite dicts, scored by BFD.
+
+    Empty cells stay None. A graph with a negative cycle is an error,
+    because grid_fill makes none.
+    """
+    grid = grid_fill(n, seed)
+    elites = {}
+    for cell, edges in grid.items():
+        if edges is None:
+            elites[cell] = None
+            continue
+        score, has_negative_cycle = score_graph(n, edges)
+        assert not has_negative_cycle, f"unexpected negative cycle in {cell}"
+        elites[cell] = {
+            "n": n,
+            "m": len(edges),
+            "k": sum(1 for _, _, w in edges if w < 0),
+            "score": score,
+            "seed": seed,
+            "edges": edges,
+        }
+    return elites
+
+
+def main(n, seed):
+    """Build the starting grid for one size and seed, and save it."""
+    elites = build_elites(n, seed)
+    folder = run_folder("runs", "start", n, seed)
+    save_elites(f"{folder}/grid.json", elites)
+    write_summary(f"{folder}/grid_summary.csv", elites)
+    print(f"Saved {folder}")
+
+
+if __name__ == "__main__":
+    main(int(sys.argv[1]), int(sys.argv[2]))
