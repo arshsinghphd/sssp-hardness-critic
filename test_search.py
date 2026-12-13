@@ -3,7 +3,9 @@
 Run with: python -m unittest test_search
 """
 
+import os
 import random
+import tempfile
 import unittest
 
 from graphs import random_graph
@@ -16,10 +18,18 @@ from search import (
     _change_weight,
     _flip_sign,
     _remove_edge,
+    all_cells,
+    build_elites,
+    cell_of,
+    checkpoint,
     grid_fill,
     k_bin,
     m_bin,
+    make_elite,
     mutate,
+    reachable_from_source,
+    score_graph,
+    search_random,
 )
 
 
@@ -148,6 +158,93 @@ class TestMutate(unittest.TestCase):
         for seed in range(50):
             child = mutate(3, full, random.Random(seed))
             self.assertIn(len(child), (5, 6))
+
+
+class TestSearch(unittest.TestCase):
+    """Tests for the search loop and its helper functions."""
+
+    def setUp(self):
+        """Build a small starting grid from the same seed the search uses."""
+        self.n = 16
+        grid = build_elites(self.n, seed=1)
+        self.start = {
+            cell: elite for cell, elite in grid.items() if elite is not None
+        }
+
+    def test_all_cells_lists_every_cell(self):
+        """all_cells has one label for each cell of the grid."""
+        self.assertEqual(len(all_cells()), M_BINS * (len(K_EDGES) + 1))
+
+    def test_reachable_when_every_vertex_is_on_a_path(self):
+        """A directed cycle through all vertices reaches every vertex."""
+        self.assertTrue(
+            reachable_from_source(3, [(0, 1, 1), (1, 2, 1), (2, 0, 1)])
+        )
+
+    def test_unreachable_vertex_is_detected(self):
+        """Vertex 2 has no path from vertex 0, so the check fails."""
+        self.assertFalse(reachable_from_source(3, [(0, 1, 1)]))
+
+    def test_cell_of_with_a_negative_edge(self):
+        """One negative edge in a 4-vertex graph gives cell (0, 14)."""
+        edges = [(0, 1, 1), (1, 2, -1), (2, 3, 1), (3, 0, 1)]
+        self.assertEqual(cell_of(4, edges), (0, 14))
+
+    def test_cell_of_with_no_negative_edges(self):
+        """A graph with no negative edge lands in the zero-k column."""
+        edges = [(0, 1, 1), (1, 2, 1), (2, 3, 1), (3, 0, 1)]
+        self.assertEqual(cell_of(4, edges), (0, None))
+
+    def test_make_elite_records_its_fields(self):
+        """The elite record holds the graph's counts and its score."""
+        edges = [(0, 1, 1), (1, 2, -1), (2, 0, 1)]
+        self.assertEqual(
+            make_elite(3, edges, 42, seed=9),
+            {"n": 3, "m": 3, "k": 1, "score": 42, "seed": 9, "edges": edges},
+        )
+
+    def test_checkpoint_writes_both_files(self):
+        """A checkpoint writes the grid JSON and the CSV summary."""
+        with tempfile.TemporaryDirectory() as folder:
+            checkpoint({}, folder)
+            self.assertTrue(os.path.exists(os.path.join(folder, "grid.json")))
+            self.assertTrue(
+                os.path.exists(os.path.join(folder, "grid_summary.csv"))
+            )
+
+    def test_search_needs_a_starting_grid(self):
+        """An empty starting grid is an error, not an endless loop."""
+        with tempfile.TemporaryDirectory() as folder:
+            with self.assertRaises(ValueError):
+                search_random(self.n, 1, 10, {}, folder)
+
+    def test_search_keeps_only_valid_elites(self):
+        """Each elite sits in its own cell, reaches all vertices, and is valid."""
+        with tempfile.TemporaryDirectory() as folder:
+            elites = search_random(self.n, 1, 50, self.start, folder)
+        for cell, elite in elites.items():
+            edges = elite["edges"]
+            self.assertEqual(cell_of(self.n, edges), cell)
+            self.assertTrue(reachable_from_source(self.n, edges))
+            score, has_negative_cycle = score_graph(self.n, edges)
+            self.assertFalse(has_negative_cycle)
+            self.assertEqual(score, elite["score"])
+
+    def test_search_never_lowers_a_start_score(self):
+        """A cell's elite keeps a score at least as high as its start."""
+        with tempfile.TemporaryDirectory() as folder:
+            elites = search_random(self.n, 1, 50, self.start, folder)
+        for cell, start_elite in self.start.items():
+            self.assertGreaterEqual(
+                elites[cell]["score"], start_elite["score"]
+            )
+
+    def test_same_seed_gives_same_search(self):
+        """The same seed and budget give the same final elites."""
+        with tempfile.TemporaryDirectory() as folder:
+            first = search_random(self.n, 1, 30, self.start, folder)
+            second = search_random(self.n, 1, 30, self.start, folder)
+        self.assertEqual(first, second)
 
 
 if __name__ == "__main__":
