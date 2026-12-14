@@ -4,12 +4,14 @@ Run with: python pilot.py BUDGET
 
 The starting grids and the searches run in parallel across WORKERS
 processes. A seed's starting grids are built only if they are missing.
+A search is skipped if its folder already holds a finished run with the
+same budget; the skip logs how many files that folder holds.
 
 Logs:
-    runs/pilot.log: when each step starts and finishes, and any error
-        with its full traceback.
+    runs/pilot.log: when each step starts and finishes, each skip, and
+        any error with its full traceback.
     runs/pilot_timing.csv: the seconds for each grid build and search,
-        and the total, with a status column ("ok" or "error").
+        and the total, with a status column ("ok", "skipped" or "error").
     Each search folder also holds progress.csv and replacements.csv
         (see search.search_random).
 """
@@ -25,7 +27,7 @@ import traceback
 from search import SIZES, build_start_grids, run_random
 
 PILOT_SEEDS = [0, 1, 2, 3, 4]
-WORKERS = 12  # the number that gave the best speed-up on the Mac
+WORKERS = 6 # the number that gave the best speed-up on the Mac
 LOG_PATH = "runs/pilot.log"
 TIMING_PATH = "runs/pilot_timing.csv"
 TIMING_COLUMNS = [
@@ -38,9 +40,36 @@ def start_path(n, seed):
     return f"runs/start_n{n}_seed{seed}/grid.json"
 
 
+def search_folder(n, seed):
+    """Return the folder of the random search for one size and seed."""
+    return f"runs/random_n{n}_seed{seed}"
+
+
 def grids_exist(seed):
     """Return True if the starting grids for every size exist for a seed."""
     return all(os.path.exists(start_path(n, seed)) for n in SIZES)
+
+
+def search_complete(n, seed, budget):
+    """Return True if a finished search with this budget is already saved.
+
+    A search is finished when its progress.csv ends with a row whose valid
+    count equals the budget, and its grid files exist. A run that stopped
+    early can have checkpoint files but no such row, so it runs again.
+    """
+    folder = search_folder(n, seed)
+    if not all(os.path.exists(os.path.join(folder, name))
+               for name in ("grid.json", "grid_summary.csv",
+                            "progress.csv")):
+        return False
+    with open(os.path.join(folder, "progress.csv"), newline="") as f:
+        rows = list(csv.DictReader(f))
+    return bool(rows) and int(rows[-1]["valid"]) == budget
+
+
+def count_files(n, seed):
+    """Return how many files a search folder holds."""
+    return len(os.listdir(search_folder(n, seed)))
 
 
 def timed_build(seed):
@@ -62,17 +91,21 @@ def timed_build(seed):
 def timed_search(job):
     """Run one random search from a (n, seed, budget) job.
 
-    Returns (n, seed, seconds, error). Error is the traceback text if the
-    search failed, otherwise "". A failure is returned, not raised, so the
-    other searches still run.
+    Returns (n, seed, seconds, error, status). Status is "skipped" if a
+    finished search was already saved, "error" if the search failed (with
+    the traceback in error), and "ok" otherwise. A failure is returned,
+    not raised, so the other searches still run.
     """
     n, seed, budget = job
+    if search_complete(n, seed, budget):
+        return n, seed, 0.0, "", "skipped"
     start = time.perf_counter()
     try:
         run_random(n, seed, budget)
     except Exception:
-        return n, seed, time.perf_counter() - start, traceback.format_exc()
-    return n, seed, time.perf_counter() - start, ""
+        return (n, seed, time.perf_counter() - start,
+                traceback.format_exc(), "error")
+    return n, seed, time.perf_counter() - start, "", "ok"
 
 
 def write_timing(budget, build_rows, rows, total_seconds):
@@ -87,8 +120,7 @@ def write_timing(budget, build_rows, rows, total_seconds):
             writer.writerow(
                 [kind, "", seed, "", WORKERS, round(seconds, 3), status]
             )
-        for n, seed, seconds, error in rows:
-            status = "error" if error else "ok"
+        for n, seed, seconds, error, status in rows:
             writer.writerow(
                 ["search", n, seed, budget, WORKERS, round(seconds, 3),
                  status]
@@ -129,8 +161,12 @@ def run_pilot(budget):
         jobs = [(n, seed, budget) for n in SIZES for seed in PILOT_SEEDS]
         for row in pool.imap_unordered(timed_search, jobs):
             rows.append(row)
-            n, seed, seconds, error = row
-            if error:
+            n, seed, seconds, error, status = row
+            if status == "skipped":
+                logging.info(
+                    "search n=%d seed=%d skipped: finished run with %d "
+                    "files in its folder", n, seed, count_files(n, seed))
+            elif error:
                 logging.error("search n=%d seed=%d failed:\n%s",
                               n, seed, error)
             else:
