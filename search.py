@@ -163,14 +163,24 @@ def grid_fill(n, seed):
     return grid
 
 
+def measure_graph(n, edges):
+    """Run BFD on a graph and return (score, has_negative_cycle, work).
+
+    The score is the RAM-model cost of the run. The work is the dict of
+    seven raw counts from bfd, so other measures can be computed later.
+    """
+    _, work, has_negative_cycle = bfd(n, to_adj(n, edges), 0)
+    return ram_cost(n, work), has_negative_cycle, work
+
+
 def score_graph(n, edges):
     """Run BFD on a graph and return (score, has_negative_cycle).
 
     The score is the RAM-model cost of the run. The caller decides what
     to do with a graph that has a negative cycle.
     """
-    _, work, has_negative_cycle = bfd(n, to_adj(n, edges), 0)
-    return ram_cost(n, work), has_negative_cycle
+    score, has_negative_cycle, _ = measure_graph(n, edges)
+    return score, has_negative_cycle
 
 
 def build_elites(n, seed):
@@ -304,9 +314,14 @@ PROGRESS_COLUMNS = [
     "replacements", "filled_cells", "best_score",
     "remove", "add", "change", "flip", "seconds",
 ]
+WORK_KEYS = [
+    "rounds", "scans", "relaxations", "updates",
+    "heapified", "pops", "pushes",
+]
 REPLACEMENT_COLUMNS = [
     "valid", "attempts", "move", "parent_m_index", "parent_k_index",
     "m_index", "k_index", "old_score", "new_score", "m", "k",
+    *WORK_KEYS,
 ]
 USAGE = (
     "usage:\n"
@@ -430,7 +445,7 @@ def search_random(n, seed, budget, start, folder):
                 if not reachable_from_source(n, child):
                     counts["unreachable"] += 1
                     continue
-                score, has_negative_cycle = score_graph(n, child)
+                score, has_negative_cycle, work = measure_graph(n, child)
                 if has_negative_cycle:
                     counts["negative"] += 1
                     continue
@@ -449,6 +464,7 @@ def search_random(n, seed, budget, start, folder):
                         cell[0], cell[1],
                         "" if current is None else current["score"],
                         score, len(child), elites[cell]["k"],
+                        *[work[key] for key in WORK_KEYS],
                     ])
                 if counts["valid"] % LOG_EVERY == 0:
                     progress.writerow(
