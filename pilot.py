@@ -4,20 +4,33 @@ Run with: python pilot.py BUDGET
 
 The starting grids and the searches run in parallel across WORKERS
 processes. A seed's starting grids are built only if they are missing.
-Each step is timed, and the times are written to TIMING_PATH.
+
+Logs:
+    runs/pilot.log: when each step starts and finishes, and any error
+        with its full traceback.
+    runs/pilot_timing.csv: the seconds for each grid build and search,
+        and the total, with a status column ("ok" or "error").
+    Each search folder also holds progress.csv and replacements.csv
+        (see search.search_random).
 """
 
 import csv
+import logging
 import multiprocessing
 import os
 import sys
 import time
+import traceback
 
 from search import SIZES, build_start_grids, run_random
 
 PILOT_SEEDS = [0, 1, 2, 3, 4]
-WORKERS = 18  # the number that gave the best speed-up on the Mac
+WORKERS = 12  # the number that gave the best speed-up on the Mac
+LOG_PATH = "runs/pilot.log"
 TIMING_PATH = "runs/pilot_timing.csv"
+TIMING_COLUMNS = [
+    "kind", "n", "seed", "budget", "workers", "seconds", "status",
+]
 
 
 def start_path(n, seed):
@@ -33,22 +46,33 @@ def grids_exist(seed):
 def timed_build(seed):
     """Build the starting grids for one seed, unless they already exist.
 
-    Returns the seed, the seconds taken (0.0 if skipped), and whether the
-    grids were built.
+    Returns (seed, seconds, built, error). Seconds is 0.0 if skipped, and
+    error is the traceback text if the build failed, otherwise "".
     """
     if grids_exist(seed):
-        print(f"Starting grids for seed {seed} exist; skipping.")
-        return seed, 0.0, False
+        return seed, 0.0, False, ""
     start = time.perf_counter()
-    build_start_grids(seed)
-    return seed, time.perf_counter() - start, True
+    try:
+        build_start_grids(seed)
+    except Exception:
+        return seed, time.perf_counter() - start, True, traceback.format_exc()
+    return seed, time.perf_counter() - start, True, ""
 
 
-def timed_search(n, seed, budget):
-    """Run one random search and return its size, seed and seconds taken."""
+def timed_search(job):
+    """Run one random search from a (n, seed, budget) job.
+
+    Returns (n, seed, seconds, error). Error is the traceback text if the
+    search failed, otherwise "". A failure is returned, not raised, so the
+    other searches still run.
+    """
+    n, seed, budget = job
     start = time.perf_counter()
-    run_random(n, seed, budget)
-    return n, seed, time.perf_counter() - start
+    try:
+        run_random(n, seed, budget)
+    except Exception:
+        return n, seed, time.perf_counter() - start, traceback.format_exc()
+    return n, seed, time.perf_counter() - start, ""
 
 
 def write_timing(budget, build_rows, rows, total_seconds):
@@ -56,33 +80,66 @@ def write_timing(budget, build_rows, rows, total_seconds):
     os.makedirs(os.path.dirname(TIMING_PATH), exist_ok=True)
     with open(TIMING_PATH, "w", newline="") as f:
         writer = csv.writer(f)
-        writer.writerow(
-            ["kind", "n", "seed", "budget", "workers", "seconds"]
-        )
-        for seed, seconds, built in build_rows:
+        writer.writerow(TIMING_COLUMNS)
+        for seed, seconds, built, error in build_rows:
             kind = "start" if built else "start (skipped)"
+            status = "error" if error else "ok"
             writer.writerow(
-                [kind, "", seed, "", WORKERS, round(seconds, 3)]
+                [kind, "", seed, "", WORKERS, round(seconds, 3), status]
             )
-        for n, seed, seconds in rows:
+        for n, seed, seconds, error in rows:
+            status = "error" if error else "ok"
             writer.writerow(
-                ["search", n, seed, budget, WORKERS, round(seconds, 3)]
+                ["search", n, seed, budget, WORKERS, round(seconds, 3),
+                 status]
             )
         writer.writerow(
-            ["total", "", "", budget, WORKERS, round(total_seconds, 3)]
+            ["total", "", "", budget, WORKERS, round(total_seconds, 3), "ok"]
         )
 
 
 def run_pilot(budget):
-    """Build any missing starting grids, then run every random search."""
+    """Build any missing starting grids, then run every random search.
+
+    Each finished step is logged as it completes, so runs/pilot.log shows
+    progress while the pilot is still going.
+    """
+    os.makedirs("runs", exist_ok=True)
+    logging.basicConfig(
+        filename=LOG_PATH,
+        level=logging.INFO,
+        format="%(asctime)s %(levelname)s %(message)s",
+    )
+    logging.info("pilot start: budget=%d workers=%d seeds=%s",
+                 budget, WORKERS, PILOT_SEEDS)
     total_start = time.perf_counter()
+    build_rows = []
+    rows = []
     with multiprocessing.Pool(WORKERS) as pool:
-        build_rows = pool.map(timed_build, PILOT_SEEDS)
+        for row in pool.imap_unordered(timed_build, PILOT_SEEDS):
+            build_rows.append(row)
+            seed, seconds, built, error = row
+            if error:
+                logging.error("grid build seed=%d failed:\n%s", seed, error)
+            elif built:
+                logging.info("grid build seed=%d finished in %.1f s",
+                             seed, seconds)
+            else:
+                logging.info("grid build seed=%d skipped: grids exist", seed)
         jobs = [(n, seed, budget) for n in SIZES for seed in PILOT_SEEDS]
-        rows = pool.starmap(timed_search, jobs)
+        for row in pool.imap_unordered(timed_search, jobs):
+            rows.append(row)
+            n, seed, seconds, error = row
+            if error:
+                logging.error("search n=%d seed=%d failed:\n%s",
+                              n, seed, error)
+            else:
+                logging.info("search n=%d seed=%d finished in %.1f s",
+                             n, seed, seconds)
     total_seconds = time.perf_counter() - total_start
     write_timing(budget, build_rows, rows, total_seconds)
-    print(f"Pilot finished in {total_seconds:.1f} s. Timings: {TIMING_PATH}")
+    logging.info("pilot finished in %.1f s", total_seconds)
+    print(f"Pilot finished in {total_seconds:.1f} s. Log: {LOG_PATH}")
 
 
 if __name__ == "__main__":
