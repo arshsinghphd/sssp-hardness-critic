@@ -65,7 +65,10 @@ def check_timing():
     if kinds.count("total") != 1:
         problems.append("expected exactly one total row")
     for row in searches:
-        if float(row["seconds"]) <= 0:
+        if row["status"] != "ok":
+            problems.append(f"search failed: n={row['n']} seed={row['seed']} "
+                            f"(see runs/pilot.log)")
+        elif float(row["seconds"]) <= 0:
             problems.append(f"search row has no time: n={row['n']} "
                             f"seed={row['seed']}")
     return problems
