@@ -1,22 +1,26 @@
-"""Run the pilot experiment: the random-mutation search on every size.
+"""Run the pilot: one hill-climbing search per size, start and seed.
 
-Run with: python pilot.py BUDGET
+Run with: python pilot.py
 
-The starting grids and the searches run in parallel across WORKERS
-processes. A seed's starting grids are built only if they are missing.
+Two sizes are run. n = 32 is the training size and gets 1,000,000 valid
+children per run. n = 128 is the test size and gets 100,000. Each size has
+six starting graphs, chosen by m and k (see starts), and two seeds. Each
+search is one serial chain, so every search runs in its own process.
+
 A search is skipped if its folder already holds a finished run with the
-same budget; the skip logs how many files that folder holds.
+same budget, which means final.json records that budget.
 
 Logs:
-    runs/pilot.log: when each step starts and finishes, each skip, and
+    runs/pilot.log: when each search starts and finishes, each skip, and
         any error with its full traceback.
-    runs/pilot_timing.csv: the seconds for each grid build and search,
-        and the total, with a status column ("ok", "skipped" or "error").
-    Each search folder also holds progress.csv and replacements.csv
-        (see search.search_random).
+    runs/pilot_timing.csv: the seconds for each search and the total, with
+        a status column ("ok", "skipped" or "error").
+    Each search folder also holds improvements.csv and final.json (see
+    hill.hill_climb).
 """
 
 import csv
+import json
 import logging
 import multiprocessing
 import os
@@ -24,117 +28,136 @@ import sys
 import time
 import traceback
 
-from search import SIZES, build_start_grids, run_random
+from hill import hill_climb, search_folder
 
-PILOT_SEEDS = [0, 1, 2, 3, 4]
-WORKERS = 6 # the number that gave the best speed-up on the Mac
+BUDGETS = {32: 1_000_000, 128: 100_000}
+SEEDS = [0, 1]
+# One worker per CPU core that the run should use. Each search is one core.
+WORKERS = 12
 LOG_PATH = "runs/pilot.log"
 TIMING_PATH = "runs/pilot_timing.csv"
 TIMING_COLUMNS = [
-    "kind", "n", "seed", "budget", "workers", "seconds", "status",
+    "n", "m", "k", "seed", "budget", "workers", "seconds", "status",
 ]
 
 
-def start_path(n, seed):
-    """Return the path of the saved starting grid for one size and seed."""
-    return f"runs/start_n{n}_seed{seed}/grid.json"
+def starts(n):
+    """Return the (m, k) pairs of the starting graphs for one size.
 
+    m is 2n, 4n or 8n edges. k is n // 4 or n negative edges. Every pair
+    has k less than m, so the starting graph can hold its negative edges.
 
-def search_folder(n, seed):
-    """Return the folder of the random search for one size and seed."""
-    return f"runs/random_n{n}_seed{seed}"
+    Args:
+        n: The number of vertices.
 
-
-def grids_exist(seed):
-    """Return True if the starting grids for every size exist for a seed."""
-    return all(os.path.exists(start_path(n, seed)) for n in SIZES)
-
-
-def search_complete(n, seed, budget):
-    """Return True if a finished search with this budget is already saved.
-
-    A search is finished when its progress.csv ends with a row whose valid
-    count equals the budget, and its grid files exist. A run that stopped
-    early can have checkpoint files but no such row, so it runs again.
+    Returns:
+        A list of (m, k) tuples.
     """
-    folder = search_folder(n, seed)
-    if not all(os.path.exists(os.path.join(folder, name))
-               for name in ("grid.json", "grid_summary.csv",
-                            "progress.csv")):
+    return [(m, k)
+            for m in (2 * n, 4 * n, 8 * n)
+            for k in (n // 4, n)]
+
+
+def jobs():
+    """Return every search as an (n, m, k, seed, budget) tuple.
+
+    Returns:
+        A list of job tuples, one per size, start and seed.
+    """
+    return [(n, m, k, seed, budget)
+            for n, budget in BUDGETS.items()
+            for m, k in starts(n)
+            for seed in SEEDS]
+
+
+def search_complete(n, m, k, seed, budget):
+    """Check whether a finished search with this budget is already saved.
+
+    A search is finished when final.json exists and records the budget.
+    A run that stopped early has no final.json, so it runs again.
+
+    Args:
+        n: The number of vertices.
+        m: The number of edges in the starting graph.
+        k: The number of negative edges in the starting graph.
+        seed: The seed for the search.
+        budget: The number of valid children the run should make.
+
+    Returns:
+        True if the search is finished with this budget, otherwise False.
+    """
+    path = os.path.join(search_folder(n, m, k, seed), "final.json")
+    if not os.path.exists(path):
         return False
-    with open(os.path.join(folder, "progress.csv"), newline="") as f:
-        rows = list(csv.DictReader(f))
-    return bool(rows) and int(rows[-1]["valid"]) == budget
+    with open(path) as f:
+        return json.load(f)["valid"] == budget
 
 
-def count_files(n, seed):
-    """Return how many files a search folder holds."""
-    return len(os.listdir(search_folder(n, seed)))
+def count_files(n, m, k, seed):
+    """Return how many files a search folder holds.
 
+    Args:
+        n: The number of vertices.
+        m: The number of edges in the starting graph.
+        k: The number of negative edges in the starting graph.
+        seed: The seed for the search.
 
-def timed_build(seed):
-    """Build the starting grids for one seed, unless they already exist.
-
-    Returns (seed, seconds, built, error). Seconds is 0.0 if skipped, and
-    error is the traceback text if the build failed, otherwise "".
+    Returns:
+        The number of entries in the folder.
     """
-    if grids_exist(seed):
-        return seed, 0.0, False, ""
-    start = time.perf_counter()
-    try:
-        build_start_grids(seed)
-    except Exception:
-        return seed, time.perf_counter() - start, True, traceback.format_exc()
-    return seed, time.perf_counter() - start, True, ""
+    return len(os.listdir(search_folder(n, m, k, seed)))
 
 
 def timed_search(job):
-    """Run one random search from a (n, seed, budget) job.
+    """Run one hill-climbing search from a job tuple.
 
-    Returns (n, seed, seconds, error, status). Status is "skipped" if a
-    finished search was already saved, "error" if the search failed (with
-    the traceback in error), and "ok" otherwise. A failure is returned,
-    not raised, so the other searches still run.
+    A failure is returned, not raised, so the other searches still run.
+
+    Args:
+        job: A tuple (n, m, k, seed, budget).
+
+    Returns:
+        A tuple (n, m, k, seed, budget, seconds, error, status). status is
+        "skipped" if a finished search was already saved, "error" if the
+        search failed (with the traceback in error), and "ok" otherwise.
     """
-    n, seed, budget = job
-    if search_complete(n, seed, budget):
-        return n, seed, 0.0, "", "skipped"
+    n, m, k, seed, budget = job
+    if search_complete(n, m, k, seed, budget):
+        return n, m, k, seed, budget, 0.0, "", "skipped"
     start = time.perf_counter()
     try:
-        run_random(n, seed, budget)
+        hill_climb(n, m, k, seed, budget)
     except Exception:
-        return (n, seed, time.perf_counter() - start,
+        return (n, m, k, seed, budget, time.perf_counter() - start,
                 traceback.format_exc(), "error")
-    return n, seed, time.perf_counter() - start, "", "ok"
+    return (n, m, k, seed, budget, time.perf_counter() - start, "", "ok")
 
 
-def write_timing(budget, build_rows, rows, total_seconds):
-    """Write one row per grid build and per search, then the total."""
+def write_timing(rows, total_seconds):
+    """Write one row per search, then the total.
+
+    Args:
+        rows: The results from timed_search, one per job.
+        total_seconds: The seconds for the whole pilot.
+    """
     os.makedirs(os.path.dirname(TIMING_PATH), exist_ok=True)
     with open(TIMING_PATH, "w", newline="") as f:
         writer = csv.writer(f)
         writer.writerow(TIMING_COLUMNS)
-        for seed, seconds, built, error in build_rows:
-            kind = "start" if built else "start (skipped)"
-            status = "error" if error else "ok"
+        for n, m, k, seed, budget, seconds, _, status in rows:
             writer.writerow(
-                [kind, "", seed, "", WORKERS, round(seconds, 3), status]
-            )
-        for n, seed, seconds, error, status in rows:
-            writer.writerow(
-                ["search", n, seed, budget, WORKERS, round(seconds, 3),
-                 status]
+                [n, m, k, seed, budget, WORKERS, round(seconds, 3), status]
             )
         writer.writerow(
-            ["total", "", "", budget, WORKERS, round(total_seconds, 3), "ok"]
+            ["total", "", "", "", "", WORKERS, round(total_seconds, 3), "ok"]
         )
 
 
-def run_pilot(budget):
-    """Build any missing starting grids, then run every random search.
+def run_pilot():
+    """Run every search and write the log and timing files.
 
-    Each finished step is logged as it completes, so runs/pilot.log shows
-    progress while the pilot is still going.
+    Each finished search is logged as it completes, so runs/pilot.log
+    shows progress while the pilot is still going.
     """
     os.makedirs("runs", exist_ok=True)
     logging.basicConfig(
@@ -142,43 +165,31 @@ def run_pilot(budget):
         level=logging.INFO,
         format="%(asctime)s %(levelname)s %(message)s",
     )
-    logging.info("pilot start: budget=%d workers=%d seeds=%s",
-                 budget, WORKERS, PILOT_SEEDS)
+    all_jobs = jobs()
+    logging.info("pilot start: workers=%d searches=%d", WORKERS,
+                 len(all_jobs))
     total_start = time.perf_counter()
-    build_rows = []
     rows = []
     with multiprocessing.Pool(WORKERS) as pool:
-        for row in pool.imap_unordered(timed_build, PILOT_SEEDS):
-            build_rows.append(row)
-            seed, seconds, built, error = row
-            if error:
-                logging.error("grid build seed=%d failed:\n%s", seed, error)
-            elif built:
-                logging.info("grid build seed=%d finished in %.1f s",
-                             seed, seconds)
-            else:
-                logging.info("grid build seed=%d skipped: grids exist", seed)
-        jobs = [(n, seed, budget) for n in SIZES for seed in PILOT_SEEDS]
-        for row in pool.imap_unordered(timed_search, jobs):
+        for row in pool.imap_unordered(timed_search, all_jobs):
             rows.append(row)
-            n, seed, seconds, error, status = row
+            n, m, k, seed, budget, seconds, error, status = row
+            label = f"n={n} m={m} k={k} seed={seed}"
             if status == "skipped":
                 logging.info(
-                    "search n=%d seed=%d skipped: finished run with %d "
-                    "files in its folder", n, seed, count_files(n, seed))
+                    "search %s skipped: finished run with %d files in its "
+                    "folder", label, count_files(n, m, k, seed))
             elif error:
-                logging.error("search n=%d seed=%d failed:\n%s",
-                              n, seed, error)
+                logging.error("search %s failed:\n%s", label, error)
             else:
-                logging.info("search n=%d seed=%d finished in %.1f s",
-                             n, seed, seconds)
+                logging.info("search %s finished in %.1f s", label, seconds)
     total_seconds = time.perf_counter() - total_start
-    write_timing(budget, build_rows, rows, total_seconds)
+    write_timing(rows, total_seconds)
     logging.info("pilot finished in %.1f s", total_seconds)
     print(f"Pilot finished in {total_seconds:.1f} s. Log: {LOG_PATH}")
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 2:
-        raise SystemExit("usage: python pilot.py BUDGET")
-    run_pilot(int(sys.argv[1]))
+    if len(sys.argv) != 1:
+        raise SystemExit("usage: python pilot.py")
+    run_pilot()
