@@ -80,7 +80,13 @@ the distances or "a negative cycle is reachable" (CLRS, Section
 22.1).
 `random_graph(n, m, k, seed=...)` gives a simple graph with exactly
 m edges, k negative, reproducible from its arguments. Weights are
-integers in [−1000, 1000] (for n ≤ 1001), so comparisons are exact.
+integers, so comparisons are exact. Negative weights lie in
+[−1000, −1] and uphill non-negative weights in [0, 1000]. A downhill
+edge (u, v) gets a weight in [p(u) − p(v), max(1000, p(u) − p(v))],
+so it pays back its drop in potential. Potentials are drawn from
+0 to max(n, 1001) − 1, so the largest drop is that value. For n ≤ 1001
+every weight lies in [−1000, 1000]. For n = 1024, downhill weights can
+reach 1023.
 Following Cherkassky and Goldberg:
 
 1. **Skeleton without negative cycles.** Each vertex gets a distinct
@@ -109,6 +115,20 @@ how they choose mutations: **random**, a **hand-written rule**
 **critic**. Each step mutates a random elite. A child with a negative
 cycle or unreachable vertex is discarded and retried; only valid
 children count.
+
+### Grid
+
+The grid has 18 rows for m/n and 35 columns for k/n, so 630 cells. Rows
+are bins of m/n from a fixed list, with the top bin open above 384. Columns are a
+zero-k column plus 34 bins of k/n, with edges built from powers of 2 and
+1.5 times powers of 2, from 1/512 up to 192. The last bin is open above.
+A fixed list keeps each bin's meaning the same at every size.
+
+Each cell gets one starting graph. Its m is drawn at random from its
+row. Its k is drawn at random from the whole numbers in its column, so
+the seed gives a reproducible grid. Cells that cannot be filled stay
+empty: rows where m exceeds n(n − 1), columns with no whole k, and a few
+sparse cells where the generator cannot place k negative edges.
 
 ### Edge critic
 
@@ -144,8 +164,9 @@ k close to m on sparse graphs can fail.
 ## Repository
 
 `bfd.py` (BFD), `metrics.py` (search score), `graphs.py` (helpers,
-reference Bellman–Ford, generator), `search.py` (cell lookup, grid fill), `test_bfd.py`, `test_graphs.py`,
-`test_search.py`,
+reference Bellman–Ford, generator), `search.py` (cell lookup, starting
+grid, mutations, search loop), `storage.py` (JSON and CSV output),
+`test_bfd.py`, `test_graphs.py`, `test_search.py`, `test_grid_sizes.py`,
 `annotated-references.md`. Run tests with
 `python -m unittest` for `test_bfd.py` and `test_graphs.py`, and
 `pytest test_search.py` for the grid tests (Python 3.14).
