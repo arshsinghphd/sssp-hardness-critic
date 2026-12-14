@@ -2,126 +2,198 @@
 
 Run with: python check_pilot.py
 
-Run it from the project folder, the one that holds runs/. The checks
-print PASS or FAIL for each group, and exit with status 1 if any fail.
+Run it from the project folder, the one that holds runs/. Each check prints
+PASS or FAIL, and the script exits with status 1 if any check fails. The
+searches checked are the ones listed by jobs() in pilot.py.
+
+It is a checking script, not a unit test file.
 """
 
 import csv
+import json
 import os
 import sys
 
-from search import (
-    SIZES,
-    cell_of,
-    reachable_from_source,
-    score_graph,
-)
-from storage import load_elites
+from hill import search_folder, start_graph
+from pilot import TIMING_PATH, jobs
+from search import reachable_from_source, score_graph
 
-PILOT_SEEDS = [0, 1, 2, 3, 4]
-TIMING_PATH = "runs/pilot_timing.csv"
-SEARCH_RUNS = len(SIZES) * len(PILOT_SEEDS)
 MAX_PROBLEMS_SHOWN = 10
 
 
-def search_folder(n, seed):
-    """Return the run folder of the random search for one size and seed."""
-    return f"runs/random_n{n}_seed{seed}"
+def output_path(n, m, k, seed, name):
+    """Return the path of one output file of a search.
 
+    Args:
+        n: The number of vertices.
+        m: The number of edges in the starting graph.
+        k: The number of negative edges in the starting graph.
+        seed: The seed for the search.
+        name: The file name, such as improvements.csv.
 
-def start_path(n, seed):
-    """Return the path of the saved starting grid for one size and seed."""
-    return f"runs/start_n{n}_seed{seed}/grid.json"
+    Returns:
+        The path as a string.
+    """
+    return os.path.join(search_folder(n, m, k, seed), name)
 
 
 def check_folders():
-    """Check that every search folder has both output files."""
+    """Check that every search folder has its two output files.
+
+    Returns:
+        A list of problem messages, empty if none.
+    """
     problems = []
-    for n in SIZES:
-        for seed in PILOT_SEEDS:
-            for name in ("grid.json", "grid_summary.csv"):
-                path = os.path.join(search_folder(n, seed), name)
-                if not os.path.exists(path):
-                    problems.append(f"missing {path}")
+    for n, m, k, seed, _ in jobs():
+        for name in ("improvements.csv", "final.json"):
+            path = output_path(n, m, k, seed, name)
+            if not os.path.exists(path):
+                problems.append(f"missing {path}")
     return problems
 
 
 def check_timing():
-    """Check the timing file has a row for each build, search and total."""
+    """Check the timing file has a row for each search and a total.
+
+    Returns:
+        A list of problem messages, empty if none.
+    """
     if not os.path.exists(TIMING_PATH):
         return [f"missing {TIMING_PATH}"]
     with open(TIMING_PATH, newline="") as f:
         rows = list(csv.DictReader(f))
-    kinds = [row["kind"] for row in rows]
-    starts = kinds.count("start") + kinds.count("start (skipped)")
-    searches = [row for row in rows if row["kind"] == "search"]
+    searches = [row for row in rows if row["n"] != "total"]
     problems = []
-    if starts != len(PILOT_SEEDS):
-        problems.append(f"expected {len(PILOT_SEEDS)} start rows, "
-                        f"found {starts}")
-    if len(searches) != SEARCH_RUNS:
-        problems.append(f"expected {SEARCH_RUNS} search rows, "
+    if len(searches) != len(jobs()):
+        problems.append(f"expected {len(jobs())} search rows, "
                         f"found {len(searches)}")
-    if kinds.count("total") != 1:
+    if len(rows) - len(searches) != 1:
         problems.append("expected exactly one total row")
     for row in searches:
         if row["status"] == "error":
-            problems.append(f"search failed: n={row['n']} seed={row['seed']} "
+            problems.append(f"search failed: n={row['n']} m={row['m']} "
+                            f"k={row['k']} seed={row['seed']} "
                             f"(see runs/pilot.log)")
-        elif row["status"] == "ok" and float(row["seconds"]) <= 0:
-            problems.append(f"search row has no time: n={row['n']} "
-                            f"seed={row['seed']}")
     return problems
 
 
-def check_scores():
-    """Check no cell's best score fell below its starting score."""
+def check_final(n, m, k, seed, budget):
+    """Check final.json records the budget and the start.
+
+    Args:
+        n: The number of vertices.
+        m: The number of edges in the starting graph.
+        k: The number of negative edges in the starting graph.
+        seed: The seed for the search.
+        budget: The budget the run should have made.
+
+    Returns:
+        A list of problem messages, empty if none.
+    """
+    where = f"n={n} m={m} k={k} seed={seed}"
+    with open(output_path(n, m, k, seed, "final.json")) as f:
+        final = json.load(f)
     problems = []
-    for n in SIZES:
-        for seed in PILOT_SEEDS:
-            start = load_elites(start_path(n, seed))
-            final = load_elites(os.path.join(search_folder(n, seed),
-                                             "grid.json"))
-            for cell, start_elite in start.items():
-                where = f"n={n} seed={seed} cell={cell}"
-                final_elite = final.get(cell)
-                if final_elite is None:
-                    problems.append(f"{where}: cell is now empty")
-                elif final_elite["score"] < start_elite["score"]:
-                    problems.append(f"{where}: score fell")
+    if final["valid"] != budget:
+        problems.append(f"{where}: valid {final['valid']} != budget {budget}")
+    if (final["start_m"], final["start_k"]) != (m, k):
+        problems.append(f"{where}: recorded start differs")
     return problems
 
 
-def check_elites():
-    """Check each saved elite is valid, in its cell, and scored correctly."""
+def check_chain(n, m, k, seed, budget):
+    """Check every logged improvement against the one before it.
+
+    For each row, this checks that the row continues from the previous
+    score, that its edge list is valid and has the stated score, m and k,
+    and that the removed and added edges turn the previous graph into this
+    one. The first row must continue from the starting graph.
+
+    Args:
+        n: The number of vertices.
+        m: The number of edges in the starting graph.
+        k: The number of negative edges in the starting graph.
+        seed: The seed for the search.
+        budget: The budget the run should have made.
+
+    Returns:
+        A list of problem messages, empty if none.
+    """
+    where = f"n={n} m={m} k={k} seed={seed}"
+    path = output_path(n, m, k, seed, "improvements.csv")
+    with open(path, newline="") as f:
+        rows = list(csv.DictReader(f))
+    start_edges, start_score, _ = start_graph(n, seed, m, k)
     problems = []
-    for n in SIZES:
-        for seed in PILOT_SEEDS:
-            path = os.path.join(search_folder(n, seed), "grid.json")
-            for cell, elite in load_elites(path).items():
-                where = f"n={n} seed={seed} cell={cell}"
-                edges = elite["edges"]
-                if cell_of(n, edges) != cell:
-                    problems.append(f"{where}: graph is in the wrong cell")
-                if len(edges) != elite["m"]:
-                    problems.append(f"{where}: stored m differs")
-                if not reachable_from_source(n, edges):
-                    problems.append(f"{where}: a vertex is unreachable")
-                score, has_negative_cycle = score_graph(n, edges)
-                if has_negative_cycle:
-                    problems.append(f"{where}: has a negative cycle")
-                elif score != elite["score"]:
-                    problems.append(f"{where}: stored score differs")
+    prev_edges = [tuple(e) for e in start_edges]
+    prev_score = start_score
+    prev_valid = 0
+    for row in rows:
+        at = f"{where} valid={row['valid']}"
+        valid = int(row["valid"])
+        if valid <= prev_valid or valid > budget:
+            problems.append(f"{at}: valid count out of order or over budget")
+        prev_valid = valid
+        edges = [tuple(e) for e in json.loads(row["edges"])]
+        removed = {tuple(e) for e in json.loads(row["removed"])}
+        added = {tuple(e) for e in json.loads(row["added"])}
+        if int(row["score_before"]) != prev_score:
+            problems.append(f"{at}: score_before does not continue the chain")
+        expected = ({tuple(e) for e in prev_edges} - removed) | added
+        if expected != set(edges):
+            problems.append(f"{at}: removed and added edges do not give "
+                            f"this graph")
+        if len(edges) != int(row["m"]):
+            problems.append(f"{at}: stored m differs")
+        if sum(1 for _, _, w in edges if w < 0) != int(row["k"]):
+            problems.append(f"{at}: stored k differs")
+        if not reachable_from_source(n, edges):
+            problems.append(f"{at}: a vertex is unreachable")
+        score, has_negative_cycle = score_graph(n, edges)
+        if has_negative_cycle:
+            problems.append(f"{at}: has a negative cycle")
+        elif score != int(row["score_after"]):
+            problems.append(f"{at}: stored score differs")
+        if int(row["score_after"]) <= int(row["score_before"]):
+            problems.append(f"{at}: row does not improve the score")
+        prev_edges = edges
+        prev_score = score
+    with open(output_path(n, m, k, seed, "final.json")) as f:
+        final_score = json.load(f)["final_score"]
+    if final_score != prev_score:
+        problems.append(f"{where}: final_score differs from the last row")
+    return problems
+
+
+def run_each(check):
+    """Run one check for every search.
+
+    Args:
+        check: A function taking (n, m, k, seed, budget) and returning
+            problems.
+
+    Returns:
+        A list of all the problem messages.
+    """
+    problems = []
+    for job in jobs():
+        problems.extend(check(*job))
     return problems
 
 
 def main():
-    """Run every check, print the results, and return the exit status."""
+    """Run every check, print the results, and return the exit status.
+
+    Returns:
+        0 if every check passes, otherwise 1.
+    """
     checks = [
         ("folders and output files", check_folders),
         ("timing file", check_timing),
-        ("scores not lower than start", check_scores),
-        ("elites valid and correctly scored", check_elites),
+        ("final.json records the budget and start",
+         lambda: run_each(check_final)),
+        ("logged chains valid and consistent",
+         lambda: run_each(check_chain)),
     ]
     failed = False
     for title, check in checks:
