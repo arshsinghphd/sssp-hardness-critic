@@ -41,9 +41,11 @@ Justification:
 """
 
 import bisect
+import csv
 import math
 import random
 import sys
+import time
 
 from bfd import bfd
 from graphs import random_graph, to_adj
@@ -217,12 +219,27 @@ def mutate(n, edges, rng):
     Returns:
         A new edge list with one change applied.
     """
-    kinds = [_remove_edge, _add_edge, _change_weight, _flip_sign]
-    rng.shuffle(kinds)  # a random order; the first kind that applies wins
-    for kind in kinds:
-        child = kind(n, edges, rng)
+    _, child = mutate_with_move(n, edges, rng)
+    return child
+
+
+def mutate_with_move(n, edges, rng):
+    """Return (move name, child): the kind of change and the changed copy.
+
+    This is mutate with the name of the kind of change also returned, so
+    the search can log which kind produced each child.
+    """
+    moves = [
+        ("remove", _remove_edge),
+        ("add", _add_edge),
+        ("change", _change_weight),
+        ("flip", _flip_sign),
+    ]
+    rng.shuffle(moves)  # a random order; the first move that applies wins
+    for name, move in moves:
+        child = move(n, edges, rng)
         if child is not None:
-            return child
+            return name, child
     raise RuntimeError("no mutation applies to this graph")
 
 
@@ -281,6 +298,16 @@ def _flip_sign(n, edges, rng):
 
 
 CHECKPOINT_EVERY = 10_000
+LOG_EVERY = 1_000
+PROGRESS_COLUMNS = [
+    "valid", "attempts", "too_short", "unreachable", "negative_cycle",
+    "replacements", "filled_cells", "best_score",
+    "remove", "add", "change", "flip", "seconds",
+]
+REPLACEMENT_COLUMNS = [
+    "valid", "attempts", "move", "parent_m_index", "parent_k_index",
+    "m_index", "k_index", "old_score", "new_score", "m", "k",
+]
 USAGE = (
     "usage:\n"
     "  python search.py start SEED\n"
@@ -335,6 +362,19 @@ def checkpoint(elites, folder):
     write_summary(f"{folder}/grid_summary.csv", full)
 
 
+def progress_row(counts, moves_used, elites, began):
+    """Return one row of progress.csv: the counts so far and the best score."""
+    best = max(elite["score"] for elite in elites.values())
+    return [
+        counts["valid"], counts["attempts"], counts["short"],
+        counts["unreachable"], counts["negative"], counts["replacements"],
+        len(elites), best,
+        moves_used["remove"], moves_used["add"],
+        moves_used["change"], moves_used["flip"],
+        round(time.perf_counter() - began, 3),
+    ]
+
+
 def search_random(n, seed, budget, start, folder):
     """Mutate random elites until budget valid children have been scored.
 
@@ -343,13 +383,19 @@ def search_random(n, seed, budget, start, folder):
     children are discarded and do not count toward the budget. A valid
     child replaces the elite in its cell when its score is higher.
 
+    The folder receives three files: grid.json and grid_summary.csv (the
+    elites, replaced at each checkpoint), progress.csv (one row every
+    LOG_EVERY valid children, with rejection counts, moves used and the
+    best score), and replacements.csv (one row each time a cell gets a
+    new elite).
+
     Args:
         n: The number of vertices.
         seed: The seed for the random generator used by the search.
         budget: The number of valid children to score.
         start: The starting elites, as a dict from cell to elite record.
             Empty cells are absent.
-        folder: The run folder for the checkpoints.
+        folder: The run folder for the checkpoints and logs.
 
     Returns:
         The final elites, as a dict from cell to elite record.
@@ -359,24 +405,61 @@ def search_random(n, seed, budget, start, folder):
     rng = random.Random(seed)
     elites = dict(start)
     filled = list(elites)
-    valid = 0
-    while valid < budget:
-        parent = elites[rng.choice(filled)]
-        child = mutate(n, parent["edges"], rng)
-        if len(child) < n or not reachable_from_source(n, child):
-            continue  # below the grid's first row, or a vertex is cut off
-        score, has_negative_cycle = score_graph(n, child)
-        if has_negative_cycle:
-            continue
-        valid += 1
-        cell = cell_of(n, child)
-        current = elites.get(cell)
-        if current is None:
-            filled.append(cell)
-        if current is None or score > current["score"]:
-            elites[cell] = make_elite(n, child, score, seed)
-        if valid % CHECKPOINT_EVERY == 0:
-            checkpoint(elites, folder)
+    counts = {
+        "valid": 0, "attempts": 0, "short": 0,
+        "unreachable": 0, "negative": 0, "replacements": 0,
+    }
+    moves_used = {"remove": 0, "add": 0, "change": 0, "flip": 0}
+    began = time.perf_counter()
+    with open(f"{folder}/progress.csv", "w", newline="") as progress_file:
+        with open(f"{folder}/replacements.csv", "w",
+                  newline="") as replacements_file:
+            progress = csv.writer(progress_file)
+            replacements = csv.writer(replacements_file)
+            progress.writerow(PROGRESS_COLUMNS)
+            replacements.writerow(REPLACEMENT_COLUMNS)
+            while counts["valid"] < budget:
+                counts["attempts"] += 1
+                parent_cell = rng.choice(filled)
+                move, child = mutate_with_move(
+                    n, elites[parent_cell]["edges"], rng
+                )
+                if len(child) < n:
+                    counts["short"] += 1  # below the grid's first row
+                    continue
+                if not reachable_from_source(n, child):
+                    counts["unreachable"] += 1
+                    continue
+                score, has_negative_cycle = score_graph(n, child)
+                if has_negative_cycle:
+                    counts["negative"] += 1
+                    continue
+                counts["valid"] += 1
+                moves_used[move] += 1
+                cell = cell_of(n, child)
+                current = elites.get(cell)
+                if current is None:
+                    filled.append(cell)
+                if current is None or score > current["score"]:
+                    elites[cell] = make_elite(n, child, score, seed)
+                    counts["replacements"] += 1
+                    replacements.writerow([
+                        counts["valid"], counts["attempts"], move,
+                        parent_cell[0], parent_cell[1],
+                        cell[0], cell[1],
+                        "" if current is None else current["score"],
+                        score, len(child), elites[cell]["k"],
+                    ])
+                if counts["valid"] % LOG_EVERY == 0:
+                    progress.writerow(
+                        progress_row(counts, moves_used, elites, began)
+                    )
+                if counts["valid"] % CHECKPOINT_EVERY == 0:
+                    checkpoint(elites, folder)
+            if counts["valid"] % LOG_EVERY != 0:
+                progress.writerow(
+                    progress_row(counts, moves_used, elites, began)
+                )
     checkpoint(elites, folder)
     return elites
 
