@@ -8,7 +8,13 @@
 I want to find which graphs are hardest for a shortest-path algorithm
 that allows negative weights. A search changes one graph step by step,
 keeping only the changes that raise its score. Each kept change is logged
-with the graph before and after.
+with the graph before and after, as the removed and added edges.
+
+The searches keep the number of edges m fixed at its starting value.
+Only weight changes and sign flips are allowed. A first version let
+edges be added and removed, and the chains grew toward near-complete
+graphs, so the score may reward density rather than structure. That
+version is kept as a diagnostic (see Results).
 
 I compare three searches that share the same start, budget and validity
 checks, and differ only in how each edit is chosen:
@@ -92,6 +98,10 @@ reachable negative cycle forces the maximum number of rounds
 RAM-model cost (CLRS, Section 2.2), computed in `metrics.py`:
 relaxations + (pops + pushes) × max(1, ⌈log₂ n⌉) + heapified + rounds.
 
+The score grows with the number of edges, since each edge adds work to
+the relaxations. A search that changes m can therefore raise its score by
+adding edges. This is why m is held fixed in the main runs.
+
 ### Graphs
 
 **Negative cycles are included.** Solving SSSP means returning either
@@ -128,23 +138,28 @@ Following Cherkassky and Goldberg:
 ### The searches
 
 All three searches start from the same graph, use the same validity
-rules, and use the same budget. The unguided search is the hill climb
-that runs in the pilot.
+rules, and use the same budget. The main runs hold m fixed, so every
+search changes only weights and signs.
 
 **Hill climb (unguided).** The search keeps one graph. Each attempt
-copies it and makes one change, chosen at random from four kinds: remove
-an edge, add an edge on a missing pair, change a weight, or flip a sign.
-The starting graph is random, with m edges and k negative edges.
+copies it and makes one change, chosen at random from two kinds in the
+main runs: change a weight, or flip a sign. The first version also
+allowed removing and adding edges (see Summary). The starting graph is
+random, with m edges and k negative edges.
 
 A child counts as valid when it has at least n edges, every vertex is
 reachable from vertex 0, and it has no negative cycle. Invalid children
 are discarded and do not count toward the budget. A valid child replaces
 the current graph only if its score is higher. Each replacement is
-logged, so the log is one chain: the parent of each row is the row
-before it, with the edge removed and the edge added written out.
+logged with the removed and added edges, so the log is one chain: the
+parent of each row is the row before it.
+
+With m fixed, no edge is removed, so reachability from vertex 0 never
+breaks. Only the negative-cycle check can reject a child.
 
 The search is greedy. It follows one lineage per seed, so two seeds give
-two lineages. It does not keep a grid of different graph types.
+two lineages. It does not keep a grid of different graph types. The
+number of negative edges k is not fixed: flips and changes can alter it.
 
 **Edge ranker (supervised, to build).** A GNN trained offline on the
 logged chains of the unguided search. Each row gives a graph, one edit,
@@ -163,22 +178,25 @@ miss harder edits.
 
 ### Logging
 
-Each replacement is logged with the graph before and after, so the chain
-can be rebuilt and checked. Attempts that were rejected or did not raise
-the score are not logged yet, so the training data has positive examples
-only. `TODO`: decide whether to log rejected and non-improving attempts,
-which would supply negative examples and show how often validity fails.
+Each replacement is logged as one row of `improvements.csv`, with the
+removed and added edges, the score before and after, m, k, and the seven
+BFD counts. The full graph is not stored. It is rebuilt by replaying the
+edits in order from the start graph, which `check_pilot.py` also does. The
+start graph is reproducible from its seed, m and k.
+
+Attempts that were rejected or did not raise the score are not logged yet,
+so the training data has positive examples only. `TODO`: decide whether to
+log rejected and non-improving attempts, which would supply negative
+examples and show how often validity fails.
 
 ## Evaluation
 
-- **Training (pilot, unguided):** n = 32, six starts, two seeds, 1,000,000
-  valid children per run. These chains train the edge ranker.
-- **Test (pilot, unguided):** n = 128, the same six starts, two seeds,
-  100,000 valid children per run. These runs give the unguided baseline
-  at the test size.
-- **Guided arms (to run):** the edge ranker and the edge critic at n =
-  128, with the same starts, seeds and budget. The n = 128 chains are
-  never used for training.
+- **Training:** n = 32, six starts (m = 2n, 4n, 8n; k = n/4, n), two
+  seeds, 1,000,000 valid children per run, with m fixed. `TODO`: run.
+- **Test:** n = 128, the same six starts, two seeds, 100,000 valid children
+  per run, with m fixed. `TODO`: run. These runs are never used for training.
+- **Guided arms (to run):** the edge ranker and the edge critic at n = 128,
+  with the same starts, seeds, budget and fixed m.
 - **Comparison:** per start and seed, compare the best score each search
   reaches at the same budget, and the valid children and BFD calls each
   needs to reach it. Report both seeds for each start, not an average.
@@ -190,23 +208,41 @@ which would supply negative examples and show how often validity fails.
 
 ## Results
 
-**Pilot (unguided), complete.** All 24 runs finished with status ok, and
-`check_pilot.py` passes all four checks: folders and files, the timing
-file, the budgets and starts recorded in `final.json`, and every logged
-chain. The chain check rescores every 500th row and the last row, and
-checks the links on every row.
+### Diagnostic: the first version (m free)
 
-| Size | Runs | Improvements logged (total) | Use |
+The first pilot allowed edges to be added and removed. It finished 24
+runs, and all pass `check_pilot.py`. These are diagnostic only.
+
+Timings:
+
+| Size | Budget | Time per run | Time per valid child |
 |---|---|---|---|
-| n = 32 | 12 | about 15,000 | edge ranker training |
-| n = 128 | 12 | about 167,000 | unguided baseline and test set |
+| n = 32 | 1,000,000 | 2,039 to 3,900 s | 2.0 to 3.9 ms |
+| n = 128 | 100,000 | 3,246 to 7,460 s | 32 to 75 ms |
 
-The n=128 chains have about ten times as many improvements per run as the
-n=32 chains. The edge counts reached during each chain have not been checked
-yet, so I don't claim the chains drift denser.
+The whole pilot took 11,189 s of wall time and about 108,000 core-seconds,
+so roughly 10 cores were busy on average. Its runs were scheduled in two
+waves: the n=32 runs first, then the n=128 runs as workers freed up.
 
-**Guided arms, to run.** The edge ranker and the edge critic at n = 128,
-then the comparison. `TODO`: the comparison numbers.
+The chains grew denser. The largest edge count per run:
+
+| Size | Maximum m | Share of possible edges |
+|---|---|---|
+| n = 32 (of 992) | 732 to 979 | 74% to 99% |
+| n = 128 (of 16,256) | 9,875 to 15,857 | 61% to 98% |
+
+So all six starts drifted toward dense graphs, and the starting m barely
+mattered. This is why the main runs fix m.
+
+Improvements logged (about 15,000 at n = 32, about 167,000 at n = 128),
+and the 18 GB folder were the largest effects of that density. The
+`edges` column was dropped from the logs, which is why the folder is
+now much smaller.
+
+### Main runs (m fixed)
+
+`TODO`: run the fixed-m pilot, then record timings, improvements per run,
+the final scores, and the checker's result here.
 
 ## Search budget
 
@@ -214,21 +250,9 @@ Each search is one chain of mutations, so it uses one processor core and
 cannot be split across cores. More cores let more searches run side by
 side, but they do not make one search faster. Time is the limit.
 
-Measured in the pilot (24 unguided runs, 12 workers, all on one Mac):
-
-| Size | Budget | Time per run | Time per valid child |
-|---|---|---|---|
-| n = 32 | 1,000,000 | 2,039 to 3,900 s | 2.0 to 3.9 ms |
-| n = 128 | 100,000 | 3,246 to 7,460 s | 32 to 75 ms |
-
-The whole pilot took 11,189 s of wall time and about 108,000 core-seconds
-(about 30 core-hours), so roughly 10 cores were busy on average. The trial
-had measured 1.8 ms per child at n = 32, so the pilot ran slower, probably
-because 12 processes shared the performance and efficiency cores.
-
-The guided arms at n = 128 will cost about the same as the baseline before
-any GNN overhead, roughly 19 core-hours per arm. Running both arms would
-take about 4 hours or more of wall time, and the GNN calls add to that.
+With m fixed, the graphs stay at their starting density, so the runs should
+be faster than the first version's dense n=128 runs. `TODO`: measure the
+time per valid child for the fixed-m runs.
 
 ## Limitations
 
@@ -241,13 +265,20 @@ follows one lineage per seed, so it can miss hard graphs that need a
 temporary loss of score to reach. The results are the best found under
 the budget, not true maxima.
 
+With m fixed, the search cannot use density to raise its score, but
+the number of negative edges k still changes, and the score may favour
+some k over others for reasons unrelated to structure. The score still
+counts relaxations, so comparing scores across different m would need a
+normalized score, which I have not built.
+
 ## Repository
 
 `bfd.py` (BFD), `metrics.py` (search score), `graphs.py` (helpers,
 reference Bellman–Ford, generator), `search.py` (mutation moves and
 scoring), `hill.py` (hill-climbing search with logging), `pilot.py`
 (runs the unguided searches at the training and test sizes),
-`check_pilot.py` (checks the logged chains), `annotated-references.md`.
+`check_pilot.py` (checks the logged chains), `slim_logs.py` (removes the
+`edges` column from the first version's logs), `annotated-references.md`.
 Tests: `test_bfd.py` and `test_graphs.py`.
 
 ## References
