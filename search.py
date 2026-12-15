@@ -33,6 +33,9 @@ from metrics import ram_cost
 W_LOW = -1000
 W_HIGH = 1000
 
+# The four move kinds. Removing or adding an edge changes m.
+ALL_MOVES = ("remove", "add", "change", "flip")
+
 
 def mutate(n, edges, rng):
     """Return a copy of a graph with one random change.
@@ -51,7 +54,7 @@ def mutate(n, edges, rng):
     return child
 
 
-def mutate_with_move(n, edges, rng):
+def mutate_with_move(n, edges, rng, kinds=ALL_MOVES):
     """Return the kind of change and the changed copy of a graph.
 
     The four kinds are tried in a random order, and the first one that
@@ -70,12 +73,7 @@ def mutate_with_move(n, edges, rng):
     Raises:
         RuntimeError: If no kind applies to the graph.
     """
-    moves = [
-        ("remove", _remove_edge),
-        ("add", _add_edge),
-        ("change", _change_weight),
-        ("flip", _flip_sign),
-    ]
+    moves = [(name, MOVE_FUNCTIONS[name]) for name in kinds]
     rng.shuffle(moves)
     for name, move in moves:
         child = move(n, edges, rng)
@@ -222,3 +220,11 @@ def score_graph(n, edges):
     """
     score, has_negative_cycle, _ = measure_graph(n, edges)
     return score, has_negative_cycle
+
+
+MOVE_FUNCTIONS = {
+    "remove": _remove_edge,
+    "add": _add_edge,
+    "change": _change_weight,
+    "flip": _flip_sign,
+}
