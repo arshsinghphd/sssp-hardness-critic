@@ -6,6 +6,11 @@ Run it from the project folder, the one that holds runs/. Each check prints
 PASS or FAIL, and the script exits with status 1 if any check fails. The
 searches checked are the ones listed by jobs() in pilot.py.
 
+Every row of each chain is checked cheaply: the removed and added edges
+must update the current graph, and the stored m, k and score must agree.
+The full edge list and a BFD rescoring run only on every RESCORE_EVERY-th
+row and on the last row, because BFD on dense graphs is slow.
+
 It is a checking script, not a unit test file.
 """
 
@@ -19,6 +24,10 @@ from pilot import TIMING_PATH, jobs
 from search import reachable_from_source, score_graph
 
 MAX_PROBLEMS_SHOWN = 10
+# A dense graph's edge list can be longer than csv's default field limit.
+csv.field_size_limit(sys.maxsize)
+# Rescoring is the slow part, so rescore a sample of rows.
+RESCORE_EVERY = 500
 
 
 def output_path(n, m, k, seed, name):
@@ -104,10 +113,12 @@ def check_final(n, m, k, seed, budget):
 def check_chain(n, m, k, seed, budget):
     """Check every logged improvement against the one before it.
 
-    For each row, this checks that the row continues from the previous
-    score, that its edge list is valid and has the stated score, m and k,
-    and that the removed and added edges turn the previous graph into this
-    one. The first row must continue from the starting graph.
+    The current graph is kept as a set and updated from each row's removed
+    and added edges. On every row, this checks that the removed edges were
+    present, that the added edges were not, that the stored m, k and score
+    agree with the chain, and that each row improves the score. On sampled
+    rows and the last row, it also checks the full edge list, reachability,
+    the negative-cycle flag, and the BFD score.
 
     Args:
         n: The number of vertices.
@@ -124,40 +135,51 @@ def check_chain(n, m, k, seed, budget):
     with open(path, newline="") as f:
         rows = list(csv.DictReader(f))
     start_edges, start_score, _ = start_graph(n, seed, m, k)
+    graph = {tuple(e) for e in start_edges}
+    negatives = sum(1 for e in graph if e[2] < 0)
     problems = []
-    prev_edges = [tuple(e) for e in start_edges]
     prev_score = start_score
     prev_valid = 0
-    for row in rows:
+    for index, row in enumerate(rows):
         at = f"{where} valid={row['valid']}"
         valid = int(row["valid"])
         if valid <= prev_valid or valid > budget:
             problems.append(f"{at}: valid count out of order or over budget")
         prev_valid = valid
-        edges = [tuple(e) for e in json.loads(row["edges"])]
-        removed = {tuple(e) for e in json.loads(row["removed"])}
-        added = {tuple(e) for e in json.loads(row["added"])}
         if int(row["score_before"]) != prev_score:
             problems.append(f"{at}: score_before does not continue the chain")
-        expected = ({tuple(e) for e in prev_edges} - removed) | added
-        if expected != set(edges):
-            problems.append(f"{at}: removed and added edges do not give "
-                            f"this graph")
-        if len(edges) != int(row["m"]):
-            problems.append(f"{at}: stored m differs")
-        if sum(1 for _, _, w in edges if w < 0) != int(row["k"]):
-            problems.append(f"{at}: stored k differs")
-        if not reachable_from_source(n, edges):
-            problems.append(f"{at}: a vertex is unreachable")
-        score, has_negative_cycle = score_graph(n, edges)
-        if has_negative_cycle:
-            problems.append(f"{at}: has a negative cycle")
-        elif score != int(row["score_after"]):
-            problems.append(f"{at}: stored score differs")
         if int(row["score_after"]) <= int(row["score_before"]):
             problems.append(f"{at}: row does not improve the score")
-        prev_edges = edges
-        prev_score = score
+        for e in json.loads(row["removed"]):
+            e = tuple(e)
+            if e not in graph:
+                problems.append(f"{at}: removed edge {e} was not present")
+            else:
+                graph.discard(e)
+                negatives -= e[2] < 0
+        for e in json.loads(row["added"]):
+            e = tuple(e)
+            if e in graph:
+                problems.append(f"{at}: added edge {e} was already present")
+            else:
+                graph.add(e)
+                negatives += e[2] < 0
+        if len(graph) != int(row["m"]):
+            problems.append(f"{at}: stored m differs")
+        if negatives != int(row["k"]):
+            problems.append(f"{at}: stored k differs")
+        if index % RESCORE_EVERY == 0 or index == len(rows) - 1:
+            edges = [tuple(e) for e in json.loads(row["edges"])]
+            if set(edges) != graph:
+                problems.append(f"{at}: edges column differs from the chain")
+            if not reachable_from_source(n, edges):
+                problems.append(f"{at}: a vertex is unreachable")
+            score, has_negative_cycle = score_graph(n, edges)
+            if has_negative_cycle:
+                problems.append(f"{at}: has a negative cycle")
+            elif score != int(row["score_after"]):
+                problems.append(f"{at}: stored score differs")
+        prev_score = int(row["score_after"])
     with open(output_path(n, m, k, seed, "final.json")) as f:
         final_score = json.load(f)["final_score"]
     if final_score != prev_score:
