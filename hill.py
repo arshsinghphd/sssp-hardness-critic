@@ -27,7 +27,15 @@ import sys
 import time
 
 from graphs import random_graph
-from search import measure_graph, mutate_with_move, reachable_from_source
+from search import (
+    ALL_MOVES,
+    measure_graph,
+    mutate_with_move,
+    reachable_from_source,
+)
+
+# Moves that keep m fixed: weight changes and sign flips only.
+FIXED_M_MOVES = ("change", "flip")
 
 WORK_KEYS = [
     "rounds", "scans", "relaxations", "updates",
@@ -37,7 +45,7 @@ WORK_KEYS = [
 IMPROVEMENT_COLUMNS = [
     "valid", "attempts", "move", "removed", "added",
     "score_before", "score_after", "gain", "n", "m", "k",
-    "seconds", "edges", *WORK_KEYS,
+    "seconds", *WORK_KEYS,
 ]
 
 
@@ -90,7 +98,7 @@ def negative_count(edges):
     return sum(1 for _, _, w in edges if w < 0)
 
 
-def hill_climb(n, m, k, seed, budget):
+def hill_climb(n, m, k, seed, budget, kinds=ALL_MOVES, prefix="hill"):
     """Mutate one graph until budget valid children have been scored.
 
     Args:
@@ -99,12 +107,16 @@ def hill_climb(n, m, k, seed, budget):
         k: The number of negative edges in the starting graph.
         seed: The seed for the random generator and the starting graph.
         budget: The number of valid children to score.
+        kinds: The move kinds to use. ALL_MOVES lets m change; FIXED_M_MOVES
+            keeps it fixed.
+        prefix: The folder prefix, so that different kinds of run do not
+            share a folder.
 
     Returns:
         The folder that holds the output files.
     """
     rng = random.Random(seed)
-    folder = search_folder(n, m, k, seed)
+    folder = search_folder(n, m, k, seed, prefix)
     os.makedirs(folder, exist_ok=True)
     edges, score, _ = start_graph(n, seed, m, k)
     valid = attempts = improvements = 0
@@ -114,7 +126,7 @@ def hill_climb(n, m, k, seed, budget):
         writer.writerow(IMPROVEMENT_COLUMNS)
         while valid < budget:
             attempts += 1
-            move, child = mutate_with_move(n, edges, rng)
+            move, child = mutate_with_move(n, edges, rng, kinds)
             if len(child) < n or not reachable_from_source(n, child):
                 continue
             child_score, has_negative_cycle, work = measure_graph(n, child)
@@ -132,7 +144,6 @@ def hill_climb(n, m, k, seed, budget):
                 score, child_score, child_score - score,
                 n, len(child), negative_count(child),
                 round(time.perf_counter() - began, 3),
-                json.dumps([list(e) for e in child]),
                 *[work[key] for key in WORK_KEYS],
             ])
             edges, score = child, child_score
@@ -152,7 +163,7 @@ def hill_climb(n, m, k, seed, budget):
     return folder
 
 
-def search_folder(n, m, k, seed):
+def search_folder(n, m, k, seed, prefix="hill"):
     """Return the output folder for one start and seed.
 
     Args:
@@ -160,11 +171,12 @@ def search_folder(n, m, k, seed):
         m: The number of edges in the starting graph.
         k: The number of negative edges in the starting graph.
         seed: The seed for the search.
+        prefix: The folder prefix: "hill" for all moves, "fixm" for fixed m.
 
     Returns:
-        The folder path, such as runs/hill_n32_m64_k8_seed0.
+        The folder path, such as runs/fixm_n32_m64_k8_seed0.
     """
-    return f"runs/hill_n{n}_m{m}_k{k}_seed{seed}"
+    return f"runs/{prefix}_n{n}_m{m}_k{k}_seed{seed}"
 
 
 def main(argv):
