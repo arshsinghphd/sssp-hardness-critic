@@ -28,10 +28,13 @@ import sys
 import time
 import traceback
 
-from hill import hill_climb, search_folder
+from hill import FIXED_M_MOVES, hill_climb, search_folder
 
 BUDGETS = {32: 1_000_000, 128: 100_000}
 SEEDS = [0, 1]
+# Runs keep m fixed: only weight changes and sign flips. Folders are fixm_*.
+KINDS = FIXED_M_MOVES
+PREFIX = "fixm"
 # One worker per CPU core that the run should use. Each search is one core.
 WORKERS = 12
 LOG_PATH = "runs/pilot.log"
@@ -86,7 +89,7 @@ def search_complete(n, m, k, seed, budget):
     Returns:
         True if the search is finished with this budget, otherwise False.
     """
-    path = os.path.join(search_folder(n, m, k, seed), "final.json")
+    path = os.path.join(search_folder(n, m, k, seed, PREFIX), "final.json")
     if not os.path.exists(path):
         return False
     with open(path) as f:
@@ -105,7 +108,7 @@ def count_files(n, m, k, seed):
     Returns:
         The number of entries in the folder.
     """
-    return len(os.listdir(search_folder(n, m, k, seed)))
+    return len(os.listdir(search_folder(n, m, k, seed, PREFIX)))
 
 
 def timed_search(job):
@@ -126,7 +129,7 @@ def timed_search(job):
         return n, m, k, seed, budget, 0.0, "", "skipped"
     start = time.perf_counter()
     try:
-        hill_climb(n, m, k, seed, budget)
+        hill_climb(n, m, k, seed, budget, kinds=KINDS, prefix=PREFIX)
     except Exception:
         return (n, m, k, seed, budget, time.perf_counter() - start,
                 traceback.format_exc(), "error")
