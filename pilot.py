@@ -24,6 +24,8 @@ import json
 import logging
 import multiprocessing
 import os
+import shutil
+import subprocess
 import sys
 import time
 import traceback
@@ -156,13 +158,32 @@ def write_timing(rows, total_seconds):
         )
 
 
+def keep_awake():
+    """Stop the Mac from sleeping for as long as this process runs.
+
+    On macOS this starts caffeinate with -w set to this process's ID, so
+    caffeinate exits when the pilot exits, including after an error. On
+    other systems, or if caffeinate is missing, nothing is started.
+
+    Returns:
+        The caffeinate process, or None if it was not started.
+    """
+    if shutil.which("caffeinate") is None:
+        return None
+    return subprocess.Popen(
+        ["caffeinate", "-is", "-w", str(os.getpid())]
+    )
+
+
 def run_pilot():
     """Run every search and write the log and timing files.
 
-    Each finished search is logged as it completes, so runs/pilot.log
-    shows progress while the pilot is still going.
+    The Mac is kept awake for the whole run. Each finished search is logged
+    as it completes, so runs/pilot.log shows progress while the pilot is
+    still going.
     """
     os.makedirs("runs", exist_ok=True)
+    awake = keep_awake()
     logging.basicConfig(
         filename=LOG_PATH,
         level=logging.INFO,
@@ -188,6 +209,8 @@ def run_pilot():
                 logging.info("search %s finished in %.1f s", label, seconds)
     total_seconds = time.perf_counter() - total_start
     write_timing(rows, total_seconds)
+    if awake is not None:
+        awake.terminate()
     logging.info("pilot finished in %.1f s", total_seconds)
     print(f"Pilot finished in {total_seconds:.1f} s. Log: {LOG_PATH}")
 
