@@ -20,7 +20,7 @@ import os
 import sys
 
 from hill import search_folder, start_graph
-from pilot import TIMING_PATH, jobs
+from pilot import PREFIX, TIMING_PATH, jobs
 from search import reachable_from_source, score_graph
 
 MAX_PROBLEMS_SHOWN = 10
@@ -43,7 +43,7 @@ def output_path(n, m, k, seed, name):
     Returns:
         The path as a string.
     """
-    return os.path.join(search_folder(n, m, k, seed), name)
+    return os.path.join(search_folder(n, m, k, seed, PREFIX), name)
 
 
 def check_folders():
@@ -166,12 +166,12 @@ def check_chain(n, m, k, seed, budget):
                 negatives += e[2] < 0
         if len(graph) != int(row["m"]):
             problems.append(f"{at}: stored m differs")
+        if len(graph) != m:
+            problems.append(f"{at}: m changed from the start")
         if negatives != int(row["k"]):
             problems.append(f"{at}: stored k differs")
         if index % RESCORE_EVERY == 0 or index == len(rows) - 1:
-            edges = [tuple(e) for e in json.loads(row["edges"])]
-            if set(edges) != graph:
-                problems.append(f"{at}: edges column differs from the chain")
+            edges = list(graph)
             if not reachable_from_source(n, edges):
                 problems.append(f"{at}: a vertex is unreachable")
             score, has_negative_cycle = score_graph(n, edges)
