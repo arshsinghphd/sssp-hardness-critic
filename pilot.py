@@ -150,24 +150,58 @@ def timed_search(job):
     return (n, m, k, seed, budget, time.perf_counter() - start, "", "ok")
 
 
-def write_timing(rows, total_seconds):
-    """Write one row per search, then the total.
+def read_timing():
+    """Return the rows already in the timing file, as dicts.
+
+    Returns:
+        A list of dicts keyed by TIMING_COLUMNS, or an empty list if the
+        file does not exist yet.
+    """
+    if not os.path.exists(TIMING_PATH):
+        return []
+    with open(TIMING_PATH, newline="") as f:
+        return list(csv.DictReader(f))
+
+
+def write_timing(rows, total_seconds, sizes):
+    """Update the timing file with this run's searches and total.
+
+    A search from this run replaces its earlier row. Rows for other
+    searches are kept, so pilots run one size at a time build up one
+    complete file. A search skipped in this run keeps its earlier timing.
 
     Args:
         rows: The results from timed_search, one per job.
-        total_seconds: The seconds for the whole pilot.
+        total_seconds: The seconds for this pilot run.
+        sizes: The sizes this run covered, or None for all.
     """
     os.makedirs(os.path.dirname(TIMING_PATH), exist_ok=True)
+    existing = read_timing()
+    ran = {(str(n), str(m), str(k), str(seed))
+           for n, m, k, seed, _, _, _, status in rows
+           if status != "skipped"}
+    kept = [r for r in existing
+            if r["n"] == "total"
+            or (r["n"], r["m"], r["k"], r["seed"]) not in ran]
+    kept_keys = {(r["n"], r["m"], r["k"], r["seed"])
+                 for r in kept if r["n"] != "total"}
+    new = []
+    for n, m, k, seed, budget, seconds, _, status in rows:
+        key = (str(n), str(m), str(k), str(seed))
+        if status == "skipped" and key in kept_keys:
+            continue
+        new.append([n, m, k, seed, budget, WORKERS,
+                    round(seconds, 3), status])
+    label = "sizes " + ",".join(str(s) for s in sorted(sizes or SIZES))
+    total = ["total", label, "", "", "", WORKERS,
+             round(total_seconds, 3), "ok"]
     with open(TIMING_PATH, "w", newline="") as f:
         writer = csv.writer(f)
         writer.writerow(TIMING_COLUMNS)
-        for n, m, k, seed, budget, seconds, _, status in rows:
-            writer.writerow(
-                [n, m, k, seed, budget, WORKERS, round(seconds, 3), status]
-            )
-        writer.writerow(
-            ["total", "", "", "", "", WORKERS, round(total_seconds, 3), "ok"]
-        )
+        for row in kept:
+            writer.writerow([row[column] for column in TIMING_COLUMNS])
+        writer.writerows(new)
+        writer.writerow(total)
 
 
 def keep_awake():
@@ -223,7 +257,7 @@ def run_pilot(sizes=None):
             else:
                 logging.info("search %s finished in %.1f s", label, seconds)
     total_seconds = time.perf_counter() - total_start
-    write_timing(rows, total_seconds)
+    write_timing(rows, total_seconds, sizes)
     if awake is not None:
         awake.terminate()
     logging.info("pilot finished in %.1f s", total_seconds)
