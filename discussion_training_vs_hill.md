@@ -8,8 +8,7 @@ for every pair in the sample with different gains, the better child scored
 higher (a pairwise ranking loss).
 
 **After (full set, softmax).** For each parent, the model scores every logged
-child (valid and invalid). The target is the best child: the valid child with
-the highest logged score, ties to the first in log order. The
+child (valid and invalid). The target is the accepted child. The
 loss is a softmax over the whole set, so the model is pushed to put the best
 child at the top of the parent's full set.
 
@@ -23,7 +22,7 @@ parent G7: 1200 children                    parent G7: 1200 children
 sample of 64                                full set of 1200
    |                                           |
    v                                           v
-pairwise loss over all pairs                softmax loss, target = best child
+pairwise loss over all pairs                softmax loss, target = accepted child
    |                                           |
    v                                           v
 one step                                    one step
@@ -35,12 +34,11 @@ Four changes follow:
    17% of training sets hold 99% of all children, and sampling 64 gave those
    sets the same weight as one-child sets.
 2. **No forced child.** The accepted child was special in the old training.
-   It is the first improvement the random search kept, not the best child,
-   so forcing it taught the model that arbitrary choice. The new target
-   ignores `accepted` altogether.
-3. **Target is the best child,** not every pair ordering. This is a stronger
-   requirement than the search needs, but it asks the question the study
-   asks: which edit makes this graph hardest to beat?
+   In the old training it was forced into every sample. The new target is
+   the accepted child, and every child is scored, so no choice is made per sample.
+3. **Target is the accepted child,** not every pair ordering. Within a parent's
+   set the accepted child is the only improving child, so it is also the
+   highest-gain child. Parents with no accepted child are skipped.
 4. **The random baseline is now honest.** It is the true fraction of children
    that improve their parent, not 1/64 of a set with a forced improver.
 
