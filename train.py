@@ -1,0 +1,66 @@
+"""Train one supervised reader on the n = 32 candidate sets.
+
+Usage:
+    python train.py gnn --epochs 5 --seed 0
+
+Each epoch streams the training candidate sets (seeds 0 to 2), samples
+CANDIDATES children from each, and takes one optimiser step per set. After
+each epoch the model is scored on the validation seed (3). The score is the
+fraction of sets where the top pick improves the graph, next to the fraction
+a random pick would improve. The trained weights are saved to
+runs/models/.
+"""
+
+import argparse
+import os
+import random
+
+import torch
+
+from models import (
+    EdgeRanker,
+    make_example,
+    pairwise_loss,
+    random_relabelling,
+    top_is_improving,
+)
+from ranker_data import (
+    TRAIN_N,
+    TRAIN_SEEDS,
+    VALID_SEEDS,
+    iter_split,
+    sample_children,
+)
+
+CANDIDATES = 64
+LEARNING_RATE = 1e-3
+MODEL_DIR = "runs/models"
+
+
+def train_epoch(model, optimizer, rng, reader):
+    """Train the model for one pass over the training candidate sets.
+
+    Args:
+        model: The EdgeRanker to train.
+        optimizer: The torch optimiser holding the model's parameters.
+        rng: A random.Random instance for sampling and relabelling.
+        reader: The reader name, "gnn", "cnn" or "rnn". The CNN gets a
+            random relabelling of the vertices for each set.
+
+    Returns:
+        The mean loss over the sets.
+    """
+    model.train()
+    total, count = 0.0, 0
+    for cset in iter_split(TRAIN_SEEDS, TRAIN_N):
+        sampled = sample_children(cset, CANDIDATES, rng)
+        perm = random_relabelling(TRAIN_N, rng) if reader == "cnn" else None
+        graph, cand, gains = make_example(cset, sampled, TRAIN_N, perm)
+        scores = model(graph, cand)
+        loss = pairwise_loss(scores, gains)
+        optimizer.zero_grad()
+        loss.backward()
+        optimizer.step()
+        total += loss.item()
+        count += 1
+    return total / max(count, 1)
