@@ -30,6 +30,7 @@ import os
 import sys
 
 from hill import search_folder, start_graph
+from log_format import Child
 from pilot import PREFIX, TIMING_PATH, jobs
 from search import reachable_from_source, score_graph
 
@@ -111,7 +112,7 @@ def check_run(n, m, k, seed, budget):
     """
     where = f"n={n} m={m} k={k} seed={seed}"
     with open(output_path(n, m, k, seed, "children.csv"), newline="") as f:
-        children = list(csv.DictReader(f))
+        rows = list(csv.DictReader(f))
     with open(output_path(n, m, k, seed, "improvements.csv"),
               newline="") as f:
         improvements = list(csv.DictReader(f))
@@ -127,87 +128,83 @@ def check_run(n, m, k, seed, budget):
     next_improvement = 0
     problems = []
 
-    for index, row in enumerate(children):
-        at = f"{where} child={row['child']}"
-        if int(row["child"]) != index + 1:
-            problems.append(f"{at}: child numbers out of order")
-        if int(row["parent"]) != accepted_so_far:
-            problems.append(f"{at}: parent {row['parent']} != "
-                            f"{accepted_so_far} accepted so far")
-        u, v = int(row["u"]), int(row["v"])
-        w_old, w_new = int(row["w_old"]), int(row["w_new"])
-        if (u, v) not in position:
-            problems.append(f"{at}: edge ({u}, {v}) is not in the graph")
+    for index, row in enumerate(rows):
+        try:
+            child = Child.from_row(row)
+        except ValueError as error:
+            problems.append(f"{where} row {index + 1}: {error}")
             continue
-        j = position[(u, v)]
-        if edges[j][2] != w_old:
-            problems.append(f"{at}: w_old {w_old} is not the current weight")
-        if w_new == w_old:
+        at = f"{where} child={child.child}"
+        if child.child != index + 1:
+            problems.append(f"{at}: child numbers out of order")
+        if child.parent != accepted_so_far:
+            problems.append(f"{at}: parent {child.parent} != "
+                            f"{accepted_so_far} accepted so far")
+        key = (child.u, child.v)
+        if key not in position:
+            problems.append(f"{at}: edge {key} is not in the graph")
+            continue
+        j = position[key]
+        if edges[j][2] != child.w_old:
+            problems.append(f"{at}: w_old {child.w_old} is not the "
+                            f"current weight")
+        if child.w_new == child.w_old:
             problems.append(f"{at}: weight did not change")
-        if (w_old < 0) != (w_new < 0):
+        if (child.w_old < 0) != (child.w_new < 0):
             problems.append(f"{at}: sign changed, so k is not fixed")
-        if w_new < -1000 or w_new > 1000:
-            problems.append(f"{at}: new weight {w_new} is out of range")
+        if child.w_new < -1000 or child.w_new > 1000:
+            problems.append(f"{at}: new weight {child.w_new} is out of range")
 
-        is_invalid = int(row["invalid"])
-        if is_invalid:
+        if child.invalid:
             invalid_so_far += 1
-            if row["score"] != "":
-                problems.append(f"{at}: invalid child has a score")
-            if row["accepted"] != "0":
+            if child.accepted:
                 problems.append(f"{at}: invalid child was accepted")
         else:
             valid_so_far += 1
-            if row["score"] == "":
-                problems.append(f"{at}: valid child has no score")
-        is_accepted = int(row["accepted"])
 
-        sampled = index % RESCORE_EVERY == 0 or index == len(children) - 1
+        sampled = index % RESCORE_EVERY == 0 or index == len(rows) - 1
         child_edges = None
-        if sampled or is_accepted:
+        if sampled or (child.accepted and not child.invalid):
             child_edges = list(edges)
-            child_edges[j] = (u, v, w_new)
+            child_edges[j] = (child.u, child.v, child.w_new)
         if sampled:
-            child_score, has_cycle = score_graph(n, child_edges)
-            if has_cycle != bool(is_invalid):
+            rescored, has_cycle = score_graph(n, child_edges)
+            if has_cycle != child.invalid:
                 problems.append(f"{at}: negative-cycle flag differs")
-            if not is_invalid and child_score != int(row["score"]):
+            if not child.invalid and rescored != child.score:
                 problems.append(f"{at}: stored score differs from rescore")
-            if not is_invalid and not reachable_from_source(n, child_edges):
+            if not child.invalid and not reachable_from_source(n, child_edges):
                 problems.append(f"{at}: a vertex is unreachable")
 
-        if is_accepted:
-            if is_invalid:
-                continue  # already reported above
+        if child.accepted and not child.invalid:
             if next_improvement >= len(improvements):
                 problems.append(f"{at}: accepted but no improvements row left")
                 continue
             imp = improvements[next_improvement]
             next_improvement += 1
-            score = int(row["score"])
-            if score <= current_score:
+            if child.score <= current_score:
                 problems.append(f"{at}: accepted child does not raise score")
-            if int(imp["attempts"]) != index + 1:
+            if int(imp["attempts"]) != child.child:
                 problems.append(f"{at}: improvements row points elsewhere")
             if int(imp["valid"]) != valid_so_far:
                 problems.append(f"{at}: valid count differs from improvements")
             if int(imp["score_before"]) != current_score:
                 problems.append(f"{at}: score_before does not continue chain")
-            if int(imp["score_after"]) != score:
+            if int(imp["score_after"]) != child.score:
                 problems.append(f"{at}: score_after differs from child")
-            if json.loads(imp["removed"]) != [[u, v, w_old]]:
+            if json.loads(imp["removed"]) != [[child.u, child.v, child.w_old]]:
                 problems.append(f"{at}: removed edge differs")
-            if json.loads(imp["added"]) != [[u, v, w_new]]:
+            if json.loads(imp["added"]) != [[child.u, child.v, child.w_new]]:
                 problems.append(f"{at}: added edge differs")
             if int(imp["k"]) != k or int(imp["m"]) != m:
                 problems.append(f"{at}: stored m or k differs")
-            edges[j] = (u, v, w_new)
-            current_score = score
+            edges[j] = (child.u, child.v, child.w_new)
+            current_score = child.score
             accepted_so_far += 1
 
     if next_improvement != len(improvements):
         problems.append(f"{where}: improvements rows not all matched")
-    if len(children) != int(final["attempts"]):
+    if len(rows) != int(final["attempts"]):
         problems.append(f"{where}: children rows differ from attempts")
     if valid_so_far != budget or int(final["valid"]) != budget:
         problems.append(f"{where}: valid children do not reach budget {budget}")
