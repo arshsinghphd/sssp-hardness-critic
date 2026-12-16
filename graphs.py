@@ -19,8 +19,11 @@ Functions:
     random_graph  return a random graph with exactly m edges, k of
                   them negative, and no negative cycle
 
-The random graphs fill the starting grid of the MAP-Elites search,
-which is why m and k are exact rather than expected values.
+The random graphs are the starting graphs of the hill-climbing searches
+(see hill.py). m and k are exact, so every start has the (n, m, k) that
+the experiment design specifies. The weight range [W_MIN, W_MAX] is also
+the range the searches use when they change a weight, so the two stay in
+step: for n up to 1001 every weight lies in [-1000, 1000].
 """
 
 import random
@@ -142,7 +145,7 @@ def random_graph(n, m, k, *, seed=None):
 
 
 def _random_cycle(n, rng):
-    """Return the n pairs of a random cycle through all vertices.
+    """Return the n pairs of a random Hamiltonian cycle (one cycle through every vertex).
 
     Vertex 0 comes first, the others follow in random order, and the
     last one links back to 0. Every vertex is reachable from 0.
