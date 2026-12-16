@@ -1,22 +1,26 @@
-"""Hill-climbing search that logs every improving mutation.
+"""Hill-climbing search that logs every child it tries.
 
-The search keeps one graph and mutates it once per attempt. A child is
-valid when it has at least n edges, every vertex is reachable from vertex
-0, and it has no negative cycle. A valid child replaces the current graph
-only when its score is higher, and each such replacement is logged. The
-logged rows form one chain, so the parent of each row is the row before it.
-Every logged graph is valid by construction.
+The search keeps one graph and tries one weight change per attempt (see
+search.change_weight). m and k stay fixed, and no edge is removed, so the
+only way a child can be invalid is a negative cycle, which BFD detects.
+
+A child is valid when BFD finds no negative cycle. A valid child replaces the
+current graph only if its score is strictly higher. The budget counts valid
+children scored. Invalid children are logged but do not count toward it.
 
 Usage:
     python hill.py N M K SEED BUDGET
 
-M and K are the edges and negative edges of the starting graph. BUDGET
-counts valid children scored, not attempts.
+M and K are the edges and negative edges of the starting graph.
 
-Files written to runs/hill_n<N>_m<M>_k<K>_seed<SEED>/:
+Files written to runs/<prefix>_n<N>_m<M>_k<K>_seed<SEED>/:
 
-- improvements.csv: one row per accepted replacement.
-- final.json: the final graph, its score and the counts.
+- children.csv: one row for every child tried, accepted or not. Rows with
+  the same parent form one candidate set. Invalid children have an empty
+  score.
+- improvements.csv: one row per accepted child, with the removed and added
+  edges, the scores before and after, and the seven BFD counts.
+- final.json: the start, the final score and the counts.
 """
 
 import csv
@@ -27,23 +31,20 @@ import sys
 import time
 
 from graphs import random_graph
-from search import (
-    ALL_MOVES,
-    measure_graph,
-    mutate_with_move,
-    reachable_from_source,
-)
-
-# Moves that keep m fixed: weight changes and sign flips only.
-FIXED_M_MOVES = ("change", "flip")
+from search import change_weight, measure_graph, reachable_from_source
 
 WORK_KEYS = [
     "rounds", "scans", "relaxations", "updates",
     "heapified", "pops", "pushes",
 ]
 
+CHILDREN_COLUMNS = [
+    "child", "parent", "u", "v", "w_old", "w_new",
+    "invalid", "score", "accepted",
+]
+
 IMPROVEMENT_COLUMNS = [
-    "valid", "attempts", "move", "removed", "added",
+    "valid", "attempts", "removed", "added",
     "score_before", "score_after", "gain", "n", "m", "k",
     "seconds", *WORK_KEYS,
 ]
@@ -72,11 +73,11 @@ def start_graph(n, seed, m, k):
 
 
 def changed_edges(parent, child):
-    """Return the edges removed from and added to a graph by one mutation.
+    """Return the edges removed from and added to a graph by one change.
 
     Args:
-        parent: The edge list before the mutation.
-        child: The edge list after the mutation.
+        parent: The edge list before the change.
+        child: The edge list after the change.
 
     Returns:
         A tuple (removed, added) of sorted lists of (u, v, w) triples.
@@ -98,8 +99,25 @@ def negative_count(edges):
     return sum(1 for _, _, w in edges if w < 0)
 
 
-def hill_climb(n, m, k, seed, budget, kinds=ALL_MOVES, prefix="hill"):
-    """Mutate one graph until budget valid children have been scored.
+def search_folder(n, m, k, seed, prefix="run"):
+    """Return the output folder for one start and seed.
+
+    Args:
+        n: The number of vertices.
+        m: The number of edges in the starting graph.
+        k: The number of negative edges in the starting graph.
+        seed: The seed for the search.
+        prefix: The folder prefix, so that different runs do not share a
+            folder.
+
+    Returns:
+        The folder path, such as runs/run_n32_m64_k8_seed0.
+    """
+    return f"runs/{prefix}_n{n}_m{m}_k{k}_seed{seed}"
+
+
+def hill_climb(n, m, k, seed, budget, prefix="run"):
+    """Change one weight at a time until budget valid children are scored.
 
     Args:
         n: The number of vertices.
@@ -107,10 +125,7 @@ def hill_climb(n, m, k, seed, budget, kinds=ALL_MOVES, prefix="hill"):
         k: The number of negative edges in the starting graph.
         seed: The seed for the random generator and the starting graph.
         budget: The number of valid children to score.
-        kinds: The move kinds to use. ALL_MOVES lets m change; FIXED_M_MOVES
-            keeps it fixed.
-        prefix: The folder prefix, so that different kinds of run do not
-            share a folder.
+        prefix: The folder prefix for the output files.
 
     Returns:
         The folder that holds the output files.
@@ -119,26 +134,39 @@ def hill_climb(n, m, k, seed, budget, kinds=ALL_MOVES, prefix="hill"):
     folder = search_folder(n, m, k, seed, prefix)
     os.makedirs(folder, exist_ok=True)
     edges, score, _ = start_graph(n, seed, m, k)
-    valid = attempts = improvements = 0
+    attempts = valid = invalid = accepted = 0
     began = time.perf_counter()
-    with open(f"{folder}/improvements.csv", "w", newline="") as f:
-        writer = csv.writer(f)
-        writer.writerow(IMPROVEMENT_COLUMNS)
+    with open(f"{folder}/children.csv", "w", newline="") as cf, \
+            open(f"{folder}/improvements.csv", "w", newline="") as imf:
+        children = csv.writer(cf)
+        improvements = csv.writer(imf)
+        children.writerow(CHILDREN_COLUMNS)
+        improvements.writerow(IMPROVEMENT_COLUMNS)
         while valid < budget:
             attempts += 1
-            move, child = mutate_with_move(n, edges, rng, kinds)
-            if len(child) < n or not reachable_from_source(n, child):
-                continue
+            child = change_weight(n, edges, rng)
+            changed = changed_edges(edges, child)
+            (u, v, w_old), = changed[0]
+            (_, _, w_new), = changed[1]
             child_score, has_negative_cycle, work = measure_graph(n, child)
             if has_negative_cycle:
+                invalid += 1
+                children.writerow([
+                    attempts, accepted, u, v, w_old, w_new, 1, "", 0,
+                ])
                 continue
             valid += 1
-            if child_score <= score:
+            is_better = child_score > score
+            children.writerow([
+                attempts, accepted, u, v, w_old, w_new, 0,
+                child_score, int(is_better),
+            ])
+            if not is_better:
                 continue
-            removed, added = changed_edges(edges, child)
-            improvements += 1
-            writer.writerow([
-                valid, attempts, move,
+            removed, added = changed
+            accepted += 1
+            improvements.writerow([
+                valid, attempts,
                 json.dumps([list(e) for e in removed]),
                 json.dumps([list(e) for e in added]),
                 score, child_score, child_score - score,
@@ -153,30 +181,15 @@ def hill_climb(n, m, k, seed, budget, kinds=ALL_MOVES, prefix="hill"):
         "start_k": k,
         "seed": seed,
         "valid": valid,
+        "invalid": invalid,
         "attempts": attempts,
-        "improvements": improvements,
+        "improvements": accepted,
         "final_score": score,
         "seconds": round(time.perf_counter() - began, 3),
     }
     with open(f"{folder}/final.json", "w") as f:
         json.dump(summary, f, indent=2)
     return folder
-
-
-def search_folder(n, m, k, seed, prefix="hill"):
-    """Return the output folder for one start and seed.
-
-    Args:
-        n: The number of vertices.
-        m: The number of edges in the starting graph.
-        k: The number of negative edges in the starting graph.
-        seed: The seed for the search.
-        prefix: The folder prefix: "hill" for all moves, "fixm" for fixed m.
-
-    Returns:
-        The folder path, such as runs/fixm_n32_m64_k8_seed0.
-    """
-    return f"runs/{prefix}_n{n}_m{m}_k{k}_seed{seed}"
 
 
 def main(argv):
