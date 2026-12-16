@@ -5,7 +5,7 @@ Usage:
 
 Each training set is scored in full: all of its children go through the
 model, with no sampling. The loss is a softmax over the whole set, with the
-child of highest gain as the target. Each set is one training step.
+best child (highest valid gain) as the target. Each set is one training step.
 
 Evaluation reports two things on the validation seed:
     full     the top pick over all children of each set, and the true
@@ -23,31 +23,34 @@ import random
 import torch
 
 from models import EdgeRanker, make_example, random_relabelling
-from ranker_data import TRAIN_N, TRAIN_SEEDS, VALID_SEEDS, iter_split
+from ranker_data import (
+    TRAIN_N,
+    TRAIN_SEEDS,
+    VALID_SEEDS,
+    best_child_index,
+    iter_split,
+)
 
 LEARNING_RATE = 1e-3
 SEARCH_C = 64
 MODEL_DIR = "runs/models"
 
 
-def listwise_loss(scores, gains):
+def listwise_loss(scores, target):
     """Return the softmax loss over one whole candidate set.
 
-    The target is the child with the highest gain. The loss is small when
-    the model gives that child the highest score relative to all others.
-    Invalid children have gain -inf and are never the target.
+    The target is the position of the best child (see
+    ranker_data.best_child_index). The loss is small when the model gives
+    that child the highest score relative to all others in the set.
 
     Args:
         scores: Float tensor of shape (C,), the model's scores.
-        gains: Float tensor of shape (C,), the gains (-inf if invalid).
+        target: Integer index of the best child in the set.
 
     Returns:
-        A scalar tensor. It is zero, with a gradient, if no child is valid.
+        A scalar tensor: logsumexp(scores) minus the target's score.
     """
-    best = int(torch.argmax(gains))
-    if gains[best] == float("-inf"):
-        return scores.sum() * 0.0
-    return torch.logsumexp(scores, dim=0) - scores[best]
+    return torch.logsumexp(scores, dim=0) - scores[target]
 
 
 def train_epoch(model, optimizer, rng, reader):
@@ -65,10 +68,13 @@ def train_epoch(model, optimizer, rng, reader):
     model.train()
     total, count = 0.0, 0
     for cset in iter_split(TRAIN_SEEDS, TRAIN_N):
+        target = best_child_index(cset)
+        if target is None:
+            continue
         perm = random_relabelling(TRAIN_N, rng) if reader == "cnn" else None
-        graph, cand, gains = make_example(cset, cset.children, TRAIN_N, perm)
+        graph, cand, _ = make_example(cset, cset.children, TRAIN_N, perm)
         scores = model(graph, cand)
-        loss = listwise_loss(scores, gains)
+        loss = listwise_loss(scores, target)
         optimizer.zero_grad()
         loss.backward()
         optimizer.step()

@@ -188,6 +188,29 @@ def _advance(edges, group, score):
     return child.score
 
 
+def best_child_index(cset):
+    """Return the position of the best child in a candidate set, or None.
+
+    The best child is the valid child with the highest gain over its parent.
+    Ties go to the first child in log order. The accepted child is not used.
+
+    Args:
+        cset: The candidate set.
+
+    Returns:
+        The index into cset.children of the best valid child, or None if no
+        child is valid.
+    """
+    best, best_gain = None, None
+    for i, placed in enumerate(cset.children):
+        g = gain(cset, placed)
+        if g is None:
+            continue
+        if best is None or g > best_gain:
+            best, best_gain = i, g
+    return best
+
+
 def run_folders(seeds, n=TRAIN_N):
     """Return the search folders of size n whose seed is in seeds.
 
@@ -224,7 +247,7 @@ def iter_split(seeds, n=TRAIN_N):
 
 
 def sample_children(cset, size, rng):
-    """Return up to size children from a candidate set, keeping any accepted one.
+    """Return up to size children from a candidate set, keeping the accepted.
 
     The accepted child, if there is one, is always included. The rest are
     drawn at random from the other children without replacement.
