@@ -1,13 +1,15 @@
 """Candidate sets for the learned models, read from children.csv.
 
-Every child tried by a search is logged in children.csv, with its parent
-(the number of accepted children before it). The children with the same
-parent form one candidate set: the graph they were all made from, and the
-edits tried on it. One set is what the models learn to rank.
+Every child tried by a search is logged in children.csv (see log_format).
+The children with the same parent form one candidate set: the graph they
+were all made from, and the edits tried on it. One set is what the models
+learn to rank.
 
-This module rebuilds each parent graph by replaying the accepted children,
-in the same edge order hill.py uses, so that the model sees the full graph
-at every step. It never reads improvements.csv.
+This module reads the log with Child.from_row. It rebuilds each parent graph
+by replaying the accepted children, in the same edge order hill.py uses, so
+that the model sees the full graph at every step. Each child is placed in
+the parent's edge list by its position there. It never reads
+improvements.csv and it never writes any file.
 
 Training uses n = 32 runs with seeds 0 to 2. Validation uses n = 32 with
 seed 3. Test runs (n = 64 and n = 128) are never read here.
@@ -25,6 +27,7 @@ import sys
 from dataclasses import dataclass
 
 from hill import start_graph
+from log_format import Child
 
 csv.field_size_limit(sys.maxsize)
 
@@ -35,28 +38,16 @@ VALID_SEEDS = (3,)
 
 
 @dataclass(frozen=True)
-class Child:
-    """One child in a candidate set.
+class PlacedChild:
+    """A logged child together with the position of its edge.
 
     Attributes:
         edge: Position of the changed edge in the parent's edge list.
-        u: Start vertex of the changed edge.
-        v: End vertex of the changed edge.
-        w_old: Weight before the change.
-        w_new: Weight after the change.
-        invalid: True if the child has a negative cycle (not scored).
-        score: The child's RAM-model score, or None if invalid.
-        accepted: True if the child became the next parent.
+        child: The Child read from children.csv.
     """
 
     edge: int
-    u: int
-    v: int
-    w_old: int
-    w_new: int
-    invalid: bool
-    score: int | None
-    accepted: bool
+    child: Child
 
 
 @dataclass
@@ -67,7 +58,8 @@ class CandidateSet:
         parent_edges: The parent's edges as (u, v, w) triples, in the same
             order hill.py uses.
         parent_score: The parent's RAM-model score.
-        children: The children tried on this parent, in log order.
+        children: The PlacedChild objects tried on this parent, in log
+            order.
     """
 
     parent_edges: list
@@ -75,38 +67,57 @@ class CandidateSet:
     children: list
 
 
-def gain(cset, child):
+def gain(cset, placed):
     """Return a child's score gain over its parent, or None if invalid.
 
     Args:
         cset: The candidate set the child belongs to.
-        child: A Child from that set.
+        placed: A PlacedChild from that set.
 
     Returns:
         The child's score minus the parent's score, or None if the child
         is invalid.
     """
-    if child.invalid:
+    if placed.child.invalid:
         return None
-    return child.score - cset.parent_score
+    return placed.child.score - cset.parent_score
 
 
 def _accepted_child(group):
     """Return the accepted child of one candidate set, or None.
 
     Args:
-        group: The children of one parent, in log order.
+        group: The PlacedChild objects of one parent, in log order.
 
     Returns:
-        The single accepted Child, or None if there is none.
+        The single accepted PlacedChild, or None if there is none.
 
     Raises:
         ValueError: If more than one child is marked accepted.
     """
-    accepted = [child for child in group if child.accepted]
+    accepted = [placed for placed in group if placed.child.accepted]
     if len(accepted) > 1:
         raise ValueError("a parent has more than one accepted child")
     return accepted[0] if accepted else None
+
+
+def _place(child, position):
+    """Attach the edge position to a Child.
+
+    Args:
+        child: A Child read from children.csv.
+        position: Maps each (u, v) pair to its index in the parent's edges.
+
+    Returns:
+        The PlacedChild for this child.
+
+    Raises:
+        ValueError: If the edge is not in the parent graph.
+    """
+    key = (child.u, child.v)
+    if key not in position:
+        raise ValueError(f"edge {key} is not in the parent graph")
+    return PlacedChild(edge=position[key], child=child)
 
 
 def iter_candidate_sets(folder, n, m, k, seed):
@@ -127,7 +138,7 @@ def iter_candidate_sets(folder, n, m, k, seed):
         CandidateSet objects, one per parent.
 
     Raises:
-        ValueError: If a logged edit does not match the replayed graph.
+        ValueError: If a logged row does not match the replayed graph.
     """
     edges, score, _ = start_graph(n, seed, m, k)
     edges = [tuple(e) for e in edges]
@@ -136,53 +147,23 @@ def iter_candidate_sets(folder, n, m, k, seed):
     group_parent = None
     with open(os.path.join(folder, "children.csv"), newline="") as f:
         for row in csv.DictReader(f):
-            parent = int(row["parent"])
-            if group and parent != group_parent:
+            child = Child.from_row(row)
+            if group and child.parent != group_parent:
                 yield CandidateSet(list(edges), score, group)
-                score = _advance(edges, position, group, score)
+                score = _advance(edges, group, score)
                 group = []
-            group_parent = parent
-            group.append(_child_from_row(row, position))
+            group_parent = child.parent
+            group.append(_place(child, position))
     if group:
         yield CandidateSet(list(edges), score, group)
 
 
-def _child_from_row(row, position):
-    """Turn one children.csv row into a Child.
-
-    Args:
-        row: A row of children.csv, as a dict of strings.
-        position: Maps each (u, v) pair to its index in the parent's edges.
-
-    Returns:
-        The Child for this row.
-
-    Raises:
-        ValueError: If the edge is not in the parent graph.
-    """
-    u, v = int(row["u"]), int(row["v"])
-    if (u, v) not in position:
-        raise ValueError(f"edge ({u}, {v}) is not in the parent graph")
-    score = int(row["score"]) if row["score"] != "" else None
-    return Child(
-        edge=position[(u, v)],
-        u=u,
-        v=v,
-        w_old=int(row["w_old"]),
-        w_new=int(row["w_new"]),
-        invalid=bool(int(row["invalid"])),
-        score=score,
-        accepted=bool(int(row["accepted"])),
-    )
-
-
-def _advance(edges, position, group, score):
+def _advance(edges, group, score):
     """Apply a candidate set's accepted child to the graph.
 
     Args:
         edges: The current edge list. Updated in place.
-        position: Maps each (u, v) pair to its index in edges.
-        group: The children of the current parent.
+        group: The PlacedChild objects of the current parent.
         score: The current parent's score.
 
     Returns:
@@ -192,17 +173,19 @@ def _advance(edges, position, group, score):
     Raises:
         ValueError: If a child's old weight does not match the graph.
     """
-    for child in group:
-        if edges[child.edge][2] != child.w_old:
+    for placed in group:
+        current = edges[placed.edge][2]
+        if current != placed.child.w_old:
             raise ValueError(
-                f"child on edge ({child.u}, {child.v}) has w_old "
-                f"{child.w_old}, but the graph has {edges[child.edge][2]}"
+                f"child on edge ({placed.child.u}, {placed.child.v}) has "
+                f"w_old {placed.child.w_old}, but the graph has {current}"
             )
     accepted = _accepted_child(group)
     if accepted is None:
         return score
-    edges[accepted.edge] = (accepted.u, accepted.v, accepted.w_new)
-    return accepted.score
+    child = accepted.child
+    edges[accepted.edge] = (child.u, child.v, child.w_new)
+    return child.score
 
 
 def run_folders(seeds, n=TRAIN_N):
@@ -252,10 +235,10 @@ def sample_children(cset, size, rng):
         rng: A random.Random instance.
 
     Returns:
-        A list of Child objects, with the accepted child first.
+        A list of PlacedChild objects, with the accepted child first.
     """
-    accepted = [child for child in cset.children if child.accepted]
-    others = [child for child in cset.children if not child.accepted]
+    accepted = [p for p in cset.children if p.child.accepted]
+    others = [p for p in cset.children if not p.child.accepted]
     room = max(size - len(accepted), 0)
     return accepted + rng.sample(others, min(room, len(others)))
 
