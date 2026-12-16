@@ -218,3 +218,85 @@ class RNNReader(nn.Module):
         inverse = torch.empty_like(order)
         inverse[order] = torch.arange(m)
         return out[inverse[cand.edge]]
+
+
+class MessageLayer(nn.Module):
+    """One GNN layer: each vertex combines its own vector with the messages
+        from its in-neighbours and out-neighbours.
+
+    Args:
+        hidden: The vector length at each vertex.
+    """
+
+    def __init__(self, hidden):
+        super().__init__()
+        self.self_lin = nn.Linear(hidden, hidden)
+        self.in_lin = nn.Linear(hidden + 2, hidden)
+        self.out_lin = nn.Linear(hidden + 2, hidden)
+
+    def forward(self, h, src, dst, edge_feat, indeg, outdeg):
+        """Return the updated vertex vectors.
+
+        Args:
+            h: Vertex vectors, shape (n, hidden).
+            src: Start vertex of each edge, shape (m,).
+            dst: End vertex of each edge, shape (m,).
+            edge_feat: Edge features, shape (m, 2).
+            indeg: In-degree of each vertex, shape (n,).
+            outdeg: Out-degree of each vertex, shape (n,).
+
+        Returns:
+            New vertex vectors, shape (n, hidden).
+        """
+        to_dst = self.in_lin(torch.cat([h[src], edge_feat], dim=1))
+        to_src = self.out_lin(torch.cat([h[dst], edge_feat], dim=1))
+        agg_in = torch.zeros_like(h).index_add(0, dst, to_dst)
+        agg_out = torch.zeros_like(h).index_add(0, src, to_src)
+        agg_in = agg_in / indeg.clamp(min=1).unsqueeze(1)
+        agg_out = agg_out / outdeg.clamp(min=1).unsqueeze(1)
+        return F.relu(self.self_lin(h) + agg_in + agg_out)
+
+
+class GNNReader(nn.Module):
+    """Four message-passing layers over the parent graph.
+
+    Args:
+        hidden: The vector length at each vertex.
+        layers: The number of message-passing layers (fixed at 4 by the
+            design).
+    """
+
+    def __init__(self, hidden=32, layers=4):
+        super().__init__()
+        self.embed = nn.Linear(3, hidden)
+        self.layers = nn.ModuleList(
+            MessageLayer(hidden) for _ in range(layers)
+        )
+        self.out_dim = 2 * hidden
+
+    def forward(self, graph, cand):
+        """Return one representation per candidate.
+
+        Args:
+            graph: The GraphInput.
+            cand: The CandInput.
+
+        Returns:
+            A tensor of shape (C, 2 * hidden): the vectors of u and v.
+        """
+        n = graph.n
+        src, dst = graph.uv[:, 0], graph.uv[:, 1]
+        neg = (graph.w < 0).float()
+        ones = torch.ones_like(neg)
+        indeg = torch.zeros(n).index_add(0, dst, ones)
+        outdeg = torch.zeros(n).index_add(0, src, ones)
+        neg_incident = (torch.zeros(n).index_add(0, dst, neg)
+                        + torch.zeros(n).index_add(0, src, neg))
+        incident = indeg + outdeg
+        frac_neg = neg_incident / incident.clamp(min=1)
+        vertex_feat = torch.stack([indeg / n, outdeg / n, frac_neg], dim=1)
+        h = self.embed(vertex_feat)
+        edge_feat = torch.stack([graph.w / W_SCALE, neg], dim=1)
+        for layer in self.layers:
+            h = layer(h, src, dst, edge_feat, indeg, outdeg)
+        return torch.cat([h[cand.u], h[cand.v]], dim=1)
