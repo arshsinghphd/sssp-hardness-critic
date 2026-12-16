@@ -20,16 +20,23 @@ pairwise_loss ranks children within one set, with invalid children last.
 top_is_improving is the validation check.
 """
 
-
 import torch
-
-
 from dataclasses import dataclass
 from torch import nn
 from torch.nn import functional as F
 from ranker_data import gain
 
+
 W_SCALE = 1000.0
+
+
+@dataclass
+class CandInput:
+    edge: torch.Tensor
+    u: torch.Tensor
+    v: torch.Tensor
+    w_old: torch.Tensor
+    w_new: torch.Tensor
 
 
 @dataclass
@@ -49,7 +56,8 @@ def build_grid(graph):
 
 
 def gather_rows(feat, cand):
-    """Return (C, 3 * channels): cell, row mean and column mean per candidate."""
+    """Return (C, 3 * channels): cell, row mean and column
+    mean per candidate."""
     cell = feat[:, cand.u, cand.v].T
     row_mean = feat.mean(dim=2)[:, cand.u].T
     col_mean = feat.mean(dim=1)[:, cand.v].T
@@ -75,10 +83,6 @@ class CNNReader(nn.Module):
             nn.Conv2d(channels, channels, kernel_size=3, padding=1),
         )
         self.out_dim = 3 * channels
-
-
-    
-
 
     def forward(self, graph, cand):
         """Return one representation per candidate edit.
