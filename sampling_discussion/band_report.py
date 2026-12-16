@@ -44,7 +44,7 @@ def band_of(size):
     raise ValueError(f"no band for size {size}")
 
 
-def band_report(model, seed_rng):
+def band_report(model, seed_rng, candidates=CANDIDATES):
     """Return per-band counts of sets, top-pick hits and random rates.
 
     Args:
@@ -60,7 +60,7 @@ def band_report(model, seed_rng):
     with torch.no_grad():
         for cset in iter_split(VALID_SEEDS, TRAIN_N):
             band = report[band_of(len(cset.children))]
-            sampled = sample_children(cset, CANDIDATES, seed_rng)
+            sampled = sample_children(cset, candidates, seed_rng)
             graph, cand, gains = make_example(cset, sampled, TRAIN_N)
             scores = model(graph, cand)
             band["sets"] += 1
@@ -92,12 +92,15 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("reader", choices=["gnn", "cnn", "rnn"])
     parser.add_argument("--seed", type=int, default=0)
+    parser.add_argument("--candidates", type=int, default=CANDIDATES)
     args = parser.parse_args()
-    path = os.path.join(MODEL_DIR, f"{args.reader}_seed{args.seed}.pt")
+    suffix = "" if args.candidates == CANDIDATES else f"_c{args.candidates}"
+    path = os.path.join(MODEL_DIR,
+                        f"{args.reader}_seed{args.seed}{suffix}.pt")
     model = EdgeRanker(args.reader)
     model.load_state_dict(torch.load(path))
     model.eval()
-    print_report(band_report(model, random.Random(0)))
+    print_report(band_report(model, random.Random(0), args.candidates))
 
 
 if __name__ == "__main__":
