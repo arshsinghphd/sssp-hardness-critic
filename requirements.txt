@@ -1,10 +1,3 @@
-filelock==4.3.3
-fsspec==2026.9.0
-Jinja2==3.1.6
-MarkupSafe==3.0.4
-mpmath==1.3.0
-networkx==3.7
-setuptools==84.2.1
-sympy==1.14.0
-torch==2.15.0
-typing_extensions==4.16.0
+# Third-party packages used by the project. Everything else is the standard library.
+torch>=2.15   # models, training and evaluation (tested with 2.15.0)
+scipy         # optional: Wilcoxon p-value in compare_pairs.py
