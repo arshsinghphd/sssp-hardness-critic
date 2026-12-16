@@ -221,8 +221,7 @@ class RNNReader(nn.Module):
 
 
 class MessageLayer(nn.Module):
-    """One GNN layer: each vertex combines its own vector with the messages
-        from its in-neighbours and out-neighbours.
+    """One GNN layer: combine each vertex with its neighbours' messages.
 
     Args:
         hidden: The vector length at each vertex.
@@ -300,3 +299,82 @@ class GNNReader(nn.Module):
         for layer in self.layers:
             h = layer(h, src, dst, edge_feat, indeg, outdeg)
         return torch.cat([h[cand.u], h[cand.v]], dim=1)
+
+
+class EdgeRanker(nn.Module):
+    """A reader followed by the shared scoring head.
+
+    Args:
+        reader: One of "gnn", "cnn" or "rnn".
+    """
+
+    READERS = {"gnn": GNNReader, "cnn": CNNReader, "rnn": RNNReader}
+
+    def __init__(self, reader):
+        super().__init__()
+        if reader not in self.READERS:
+            raise ValueError(f"reader must be one of {sorted(self.READERS)}")
+        self.reader = self.READERS[reader]()
+        in_dim = self.reader.out_dim + 4
+        self.head = nn.Sequential(
+            nn.Linear(in_dim, HEAD_HIDDEN), nn.ReLU(),
+            nn.Linear(HEAD_HIDDEN, 1),
+        )
+
+    def forward(self, graph, cand):
+        """Return one score per candidate. Higher means try first.
+
+        Args:
+            graph: The GraphInput.
+            cand: The CandInput.
+
+        Returns:
+            A tensor of shape (C,).
+        """
+        rep = self.reader(graph, cand)
+        features = torch.cat([rep, _candidate_features(cand)], dim=1)
+        return self.head(features).squeeze(1)
+
+
+def pairwise_loss(scores, gains):
+    """Return the ranking loss for one candidate set.
+
+    For every pair of candidates where one has a higher gain, the loss is
+    small when the scores put the better one above the worse one. The scale
+    of the gains does not matter, only their order. Invalid children have
+    gain -inf, so they are ranked below every valid child.
+
+    Args:
+        scores: Float tensor of shape (C,), the model's scores.
+        gains: Float tensor of shape (C,), the gains (-inf if invalid).
+
+    Returns:
+        A scalar tensor. It is zero, with a gradient, if no pair differs in
+        gain.
+    """
+    better = gains[:, None] > gains[None, :]
+    if not better.any():
+        return scores.sum() * 0.0
+    diff = scores[:, None] - scores[None, :]
+    return F.softplus(-diff[better]).mean()
+
+
+def top_is_improving(scores, gains):
+    """Return True if the candidate the model ranks first improves the graph.
+
+    Args:
+        scores: Float tensor of shape (C,), the model's scores.
+        gains: Float tensor of shape (C,), the gains (-inf if invalid).
+
+    Returns:
+        True if the top-scored candidate has a gain above zero.
+    """
+    return bool(gains[torch.argmax(scores)] > 0)
+
+
+def random_relabelling(n, rng):
+    """Return a random permutation of the vertex labels."""
+    perm = list(range(n))
+    rng.shuffle(perm)
+    return perm
+
