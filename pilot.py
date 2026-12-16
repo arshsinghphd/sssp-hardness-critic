@@ -1,22 +1,27 @@
-"""Run the pilot: one hill-climbing search per size, start and seed.
+"""Run the unguided searches: training data (D1) and test baselines (D2).
 
-Run with: python pilot.py
+Run with: python pilot.py            (all sizes)
+          python pilot.py 32         (only the sizes listed)
 
-Two sizes are run. n = 32 is the training size and gets 1,000,000 valid
-children per run. n = 128 is the test size and gets 100,000. Each size has
-six starting graphs, chosen by m and k (see starts), and two seeds. Each
-search is one serial chain, so every search runs in its own process.
+Sizes and budgets follow the experiment design:
 
-A search is skipped if its folder already holds a finished run with the
-same budget, which means final.json records that budget.
+- n = 32: training and validation data (D1). Seeds 0 to 2 train, seed 3
+  validates. 1,000,000 valid children per run.
+- n = 64: main test baseline (D2). 100,000 valid children per run.
+- n = 128: second test baseline (D2). 100,000 valid children per run.
+
+Each size has six starting graphs, chosen by m and k (see starts). Each
+search is one serial chain, so every search runs in its own process. A
+search is skipped if its folder already holds a finished run with the same
+budget, which means final.json records that budget.
 
 Logs:
     runs/pilot.log: when each search starts and finishes, each skip, and
         any error with its full traceback.
     runs/pilot_timing.csv: the seconds for each search and the total, with
         a status column ("ok", "skipped" or "error").
-    Each search folder also holds improvements.csv and final.json (see
-    hill.hill_climb).
+    Each search folder also holds children.csv, improvements.csv and
+    final.json (see hill.hill_climb).
 """
 
 import csv
@@ -30,13 +35,14 @@ import sys
 import time
 import traceback
 
-from hill import FIXED_M_MOVES, hill_climb, search_folder
+from hill import hill_climb, search_folder
 
-BUDGETS = {32: 1_000_000, 128: 100_000}
-SEEDS = [0, 1]
-# Runs keep m fixed: only weight changes and sign flips. Folders are fixm_*.
-KINDS = FIXED_M_MOVES
-PREFIX = "fixm"
+PREFIX = "run"
+SIZES = {
+    32: {"budget": 1_000_000, "seeds": [0, 1, 2, 3]},
+    64: {"budget": 100_000, "seeds": [0, 1]},
+    128: {"budget": 100_000, "seeds": [0, 1]},
+}
 # One worker per CPU core that the run should use. Each search is one core.
 WORKERS = 12
 LOG_PATH = "runs/pilot.log"
@@ -49,8 +55,9 @@ TIMING_COLUMNS = [
 def starts(n):
     """Return the (m, k) pairs of the starting graphs for one size.
 
-    m is 2n, 4n or 8n edges. k is n // 4 or n negative edges. Every pair
-    has k less than m, so the starting graph can hold its negative edges.
+    For n = 32 m is 2n, 4n or 8n. For n = 64 and n = 128 the same ratios
+    give m = 2n, 4n or 8n as well. k is n // 4 or n negative edges. Every
+    pair has k less than m.
 
     Args:
         n: The number of vertices.
@@ -63,16 +70,21 @@ def starts(n):
             for k in (n // 4, n)]
 
 
-def jobs():
+def jobs(sizes=None):
     """Return every search as an (n, m, k, seed, budget) tuple.
+
+    Args:
+        sizes: The sizes to include, as an iterable of n values. None means
+            every size in SIZES.
 
     Returns:
         A list of job tuples, one per size, start and seed.
     """
-    return [(n, m, k, seed, budget)
-            for n, budget in BUDGETS.items()
+    chosen = SIZES if sizes is None else {n: SIZES[n] for n in sizes}
+    return [(n, m, k, seed, spec["budget"])
+            for n, spec in chosen.items()
             for m, k in starts(n)
-            for seed in SEEDS]
+            for seed in spec["seeds"]]
 
 
 def search_complete(n, m, k, seed, budget):
@@ -114,7 +126,7 @@ def count_files(n, m, k, seed):
 
 
 def timed_search(job):
-    """Run one hill-climbing search from a job tuple.
+    """Run one unguided search from a job tuple.
 
     A failure is returned, not raised, so the other searches still run.
 
@@ -131,7 +143,7 @@ def timed_search(job):
         return n, m, k, seed, budget, 0.0, "", "skipped"
     start = time.perf_counter()
     try:
-        hill_climb(n, m, k, seed, budget, kinds=KINDS, prefix=PREFIX)
+        hill_climb(n, m, k, seed, budget, prefix=PREFIX)
     except Exception:
         return (n, m, k, seed, budget, time.perf_counter() - start,
                 traceback.format_exc(), "error")
@@ -175,12 +187,15 @@ def keep_awake():
     )
 
 
-def run_pilot():
-    """Run every search and write the log and timing files.
+def run_pilot(sizes=None):
+    """Run every search for the chosen sizes and write the log and timing.
 
     The Mac is kept awake for the whole run. Each finished search is logged
     as it completes, so runs/pilot.log shows progress while the pilot is
     still going.
+
+    Args:
+        sizes: The sizes to run, as an iterable of n values, or None for all.
     """
     os.makedirs("runs", exist_ok=True)
     awake = keep_awake()
@@ -189,7 +204,7 @@ def run_pilot():
         level=logging.INFO,
         format="%(asctime)s %(levelname)s %(message)s",
     )
-    all_jobs = jobs()
+    all_jobs = jobs(sizes)
     logging.info("pilot start: workers=%d searches=%d", WORKERS,
                  len(all_jobs))
     total_start = time.perf_counter()
@@ -216,6 +231,7 @@ def run_pilot():
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 1:
-        raise SystemExit("usage: python pilot.py")
-    run_pilot()
+    chosen = [int(a) for a in sys.argv[1:]] or None
+    if chosen is not None and any(n not in SIZES for n in chosen):
+        raise SystemExit(f"sizes must be among {sorted(SIZES)}")
+    run_pilot(chosen)
