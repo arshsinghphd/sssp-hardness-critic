@@ -1,25 +1,31 @@
 """The three readers (GNN, CNN, RNN) and the shared scoring head.
 
 Each model scores candidate edits on one parent graph. A reader turns the
-graph into a vector for each candidate edit, and a shared head maps that
-vector, together with the edit's weights, to one number. The highest number
-is the edit the search tries first. Training is in train.py.
+graph into a vector for each candidate, and a shared head maps that vector,
+with the edit's own features, to one number. The highest number is the edit
+the search tries first. Training is in train.py.
+
+Global features of the parent (see features.py) are given to every reader:
+the shortest distance and negative-edge count of each vertex, and for each
+edge whether it lies on a shortest path. These are the quantities the score
+depends on, and a local reader cannot compute them.
 
 Readers:
-    gnn  four message-passing layers. Each vertex starts from its in- and
-         out-degree and its fraction of negative edges. A candidate on
-         edge (u, v) is represented by the vectors of u and v.
-    cnn  convolutions over the n x n weight grid, plus an edge-mask channel.
-         A candidate on (u, v) is represented by its cell, the mean of its
-         row and the mean of its column. Vertices are randomly relabelled
-         during training, since labels carry no meaning.
+    gnn  four message-passing layers. Each vertex starts from its degrees,
+         its fraction of negative edges, its distance and its negative count.
+         A candidate on edge (u, v) is represented by the vectors of u and v.
+    cnn  convolutions over the n x n grid, with channels for weight, edge
+         mask and shortest-path flag. A candidate is represented by its
+         cell, the mean of its row and the mean of its column. Vertices are
+         randomly relabelled during training.
     rnn  a two-way GRU over the edge list, sorted by source then target. Each
-         edge is given by its weight and its end vertices' degrees. A
-         candidate is represented by the GRU output at its edge's position.
+         edge is given by its weight, its end vertices' degrees and its
+         shortest-path flag. A candidate is represented by its edge's output.
 
 Inputs:
-    GraphInput holds the parent graph. CandInput holds the candidate edits.
-    make_example builds both from a candidate set (see ranker_data.py).
+    GraphInput holds the parent graph and its global features. CandInput
+    holds the candidate edits. make_example builds both from a candidate
+    set (see ranker_data.py).
 
 Loss and checks:
     pairwise_loss pushes a better child above a worse one within one set.
@@ -33,26 +39,39 @@ import torch
 from torch import nn
 from torch.nn import functional as F
 
+from features import parent_features
 from ranker_data import gain
 
 W_SCALE = 1000.0
 DELTA_SCALE = 2000.0
 HEAD_HIDDEN = 64
+EDGE_DIM = 3       # weight, negative flag, on a shortest path
+CAND_DIM = 9       # edit numbers plus the global features of its ends
+VERTEX_DIM = 5     # in-degree, out-degree, negative fraction, dist, neg
 
 
 @dataclass
 class GraphInput:
-    """A parent graph as tensors.
+    """A parent graph and its global features, as tensors.
 
     Attributes:
         n: The number of vertices.
         uv: Long tensor of shape (m, 2), the (u, v) pair of each edge.
         w: Float tensor of shape (m,), the weight of each edge.
+        dist: Float tensor of shape (n,), shortest distance from vertex 0,
+            divided by n * W_SCALE.
+        neg: Float tensor of shape (n,), the fewest negative edges on a
+            shortest path, divided by n.
+        on_sp: Float tensor of shape (m,), 1 if the edge lies on a shortest
+            path to its end vertex, otherwise 0.
     """
 
     n: int
     uv: torch.Tensor
     w: torch.Tensor
+    dist: torch.Tensor
+    neg: torch.Tensor
+    on_sp: torch.Tensor
 
 
 @dataclass
@@ -78,17 +97,23 @@ class CandInput:
 def make_example(cset, sampled, n, perm=None):
     """Build the tensors for one training example.
 
+    The parent's global features are computed once here. When perm is given,
+    vertex-level features are relabelled along with the edges.
+
     Args:
         cset: The CandidateSet the children belong to.
         sampled: The PlacedChild objects chosen from it (see
             ranker_data.sample_children).
         n: The number of vertices.
         perm: Optional list of length n giving a new label for each vertex.
-            Used for random relabelling in training. None keeps the labels.
+            None keeps the labels.
 
     Returns:
         A tuple (graph, cand, gains). gains is a float tensor of shape (C,)
         with the score gain of each candidate, or -inf if it is invalid.
+
+    Raises:
+        ValueError: If a vertex is unreachable from vertex 0.
     """
     mapping = torch.tensor(perm) if perm is not None else None
     uv = torch.tensor([[u, v] for u, v, _ in cset.parent_edges],
@@ -96,11 +121,26 @@ def make_example(cset, sampled, n, perm=None):
     w = torch.tensor([float(w) for _, _, w in cset.parent_edges])
     u = torch.tensor([p.child.u for p in sampled], dtype=torch.long)
     v = torch.tensor([p.child.v for p in sampled], dtype=torch.long)
+
+    dist, neg, on_sp = parent_features(n, cset.parent_edges)
+    if any(d == float("inf") for d in dist):
+        raise ValueError("a vertex is unreachable from vertex 0")
+    dist_t = torch.tensor(dist, dtype=torch.float) / (n * W_SCALE)
+    neg_t = torch.tensor(neg, dtype=torch.float) / n
+    on_sp_t = torch.tensor(on_sp, dtype=torch.float)
+
     if mapping is not None:
         uv = mapping[uv]
         u = mapping[u]
         v = mapping[v]
-    graph = GraphInput(n=n, uv=uv, w=w)
+        new_dist = torch.empty_like(dist_t)
+        new_neg = torch.empty_like(neg_t)
+        new_dist[mapping] = dist_t
+        new_neg[mapping] = neg_t
+        dist_t, neg_t = new_dist, new_neg
+
+    graph = GraphInput(n=n, uv=uv, w=w, dist=dist_t, neg=neg_t,
+                       on_sp=on_sp_t)
     cand = CandInput(
         edge=torch.tensor([p.edge for p in sampled], dtype=torch.long),
         u=u,
@@ -115,28 +155,48 @@ def make_example(cset, sampled, n, perm=None):
     return graph, cand, gains
 
 
-def _candidate_features(cand):
-    """Return the features of the edit itself, one row per candidate.
+def _candidate_features(graph, cand):
+    """Return the features of each edit, one row per candidate.
 
     Args:
+        graph: The GraphInput, for the parent's global features.
         cand: The CandInput.
 
     Returns:
-        A float tensor of shape (C, 4): old and new weight scaled to about
-        [-1, 1], the change scaled the same way, and a flag for a negative
-        edge.
+        A float tensor of shape (C, CAND_DIM): old and new weight, the change
+        and a negative flag; whether the edited edge lies on a shortest path;
+        the distance and negative count of its two end vertices.
     """
     old = cand.w_old / W_SCALE
     new = cand.w_new / W_SCALE
-    return torch.stack(
-        [old, new, (cand.w_new - cand.w_old) / DELTA_SCALE,
-         (cand.w_old < 0).float()],
-        dim=1,
-    )
+    return torch.stack([
+        old,
+        new,
+        (cand.w_new - cand.w_old) / DELTA_SCALE,
+        (cand.w_old < 0).float(),
+        graph.on_sp[cand.edge],
+        graph.dist[cand.u],
+        graph.dist[cand.v],
+        graph.neg[cand.u],
+        graph.neg[cand.v],
+    ], dim=1)
+
+
+def _edge_features(graph):
+    """Return the features of each edge of the parent graph.
+
+    Args:
+        graph: The GraphInput.
+
+    Returns:
+        A float tensor of shape (m, EDGE_DIM).
+    """
+    neg = (graph.w < 0).float()
+    return torch.stack([graph.w / W_SCALE, neg, graph.on_sp], dim=1)
 
 
 class CNNReader(nn.Module):
-    """Three convolutions over the weight grid, with row and column means.
+    """Three convolutions over the grid, with row and column means.
 
     Args:
         channels: The number of feature channels in each layer.
@@ -145,7 +205,7 @@ class CNNReader(nn.Module):
     def __init__(self, channels=16):
         super().__init__()
         self.conv = nn.Sequential(
-            nn.Conv2d(2, channels, kernel_size=3, padding=1), nn.ReLU(),
+            nn.Conv2d(3, channels, kernel_size=3, padding=1), nn.ReLU(),
             nn.Conv2d(channels, channels, kernel_size=3, padding=1),
             nn.ReLU(),
             nn.Conv2d(channels, channels, kernel_size=3, padding=1),
@@ -165,10 +225,11 @@ class CNNReader(nn.Module):
             the mean over row u, and the mean over column v.
         """
         n = graph.n
-        grid = torch.zeros(2, n, n)
+        grid = torch.zeros(3, n, n)
         src, dst = graph.uv[:, 0], graph.uv[:, 1]
         grid[0, src, dst] = graph.w / W_SCALE
         grid[1, src, dst] = 1.0
+        grid[2, src, dst] = graph.on_sp
         feat = self.conv(grid.unsqueeze(0))[0]
         cell = feat[:, cand.u, cand.v].T
         row_mean = feat.mean(dim=2)[:, cand.u].T
@@ -185,7 +246,7 @@ class RNNReader(nn.Module):
 
     def __init__(self, hidden=32):
         super().__init__()
-        self.gru = nn.GRU(input_size=4, hidden_size=hidden,
+        self.gru = nn.GRU(input_size=5, hidden_size=hidden,
                           bidirectional=True, batch_first=True)
         self.out_dim = 2 * hidden
 
@@ -206,10 +267,13 @@ class RNNReader(nn.Module):
         ones = torch.ones(m)
         deg = (torch.zeros(n).index_add(0, src, ones)
                + torch.zeros(n).index_add(0, dst, ones)) / n
-        neg = (graph.w < 0).float()
-        feat = torch.stack(
-            [graph.w / W_SCALE, neg, deg[src], deg[dst]], dim=1
-        )
+        feat = torch.stack([
+            graph.w / W_SCALE,
+            (graph.w < 0).float(),
+            deg[src],
+            deg[dst],
+            graph.on_sp,
+        ], dim=1)
         key = src * n + dst
         order = torch.argsort(key)
         seq = feat[order].unsqueeze(0)
@@ -230,8 +294,8 @@ class MessageLayer(nn.Module):
     def __init__(self, hidden):
         super().__init__()
         self.self_lin = nn.Linear(hidden, hidden)
-        self.in_lin = nn.Linear(hidden + 2, hidden)
-        self.out_lin = nn.Linear(hidden + 2, hidden)
+        self.in_lin = nn.Linear(hidden + EDGE_DIM, hidden)
+        self.out_lin = nn.Linear(hidden + EDGE_DIM, hidden)
 
     def forward(self, h, src, dst, edge_feat, indeg, outdeg):
         """Return the updated vertex vectors.
@@ -240,7 +304,7 @@ class MessageLayer(nn.Module):
             h: Vertex vectors, shape (n, hidden).
             src: Start vertex of each edge, shape (m,).
             dst: End vertex of each edge, shape (m,).
-            edge_feat: Edge features, shape (m, 2).
+            edge_feat: Edge features, shape (m, EDGE_DIM).
             indeg: In-degree of each vertex, shape (n,).
             outdeg: Out-degree of each vertex, shape (n,).
 
@@ -267,7 +331,7 @@ class GNNReader(nn.Module):
 
     def __init__(self, hidden=32, layers=4):
         super().__init__()
-        self.embed = nn.Linear(3, hidden)
+        self.embed = nn.Linear(VERTEX_DIM, hidden)
         self.layers = nn.ModuleList(
             MessageLayer(hidden) for _ in range(layers)
         )
@@ -291,11 +355,16 @@ class GNNReader(nn.Module):
         outdeg = torch.zeros(n).index_add(0, src, ones)
         neg_incident = (torch.zeros(n).index_add(0, dst, neg)
                         + torch.zeros(n).index_add(0, src, neg))
-        incident = indeg + outdeg
-        frac_neg = neg_incident / incident.clamp(min=1)
-        vertex_feat = torch.stack([indeg / n, outdeg / n, frac_neg], dim=1)
+        frac_neg = neg_incident / (indeg + outdeg).clamp(min=1)
+        vertex_feat = torch.stack([
+            indeg / n,
+            outdeg / n,
+            frac_neg,
+            graph.dist,
+            graph.neg,
+        ], dim=1)
         h = self.embed(vertex_feat)
-        edge_feat = torch.stack([graph.w / W_SCALE, neg], dim=1)
+        edge_feat = _edge_features(graph)
         for layer in self.layers:
             h = layer(h, src, dst, edge_feat, indeg, outdeg)
         return torch.cat([h[cand.u], h[cand.v]], dim=1)
@@ -315,7 +384,7 @@ class EdgeRanker(nn.Module):
         if reader not in self.READERS:
             raise ValueError(f"reader must be one of {sorted(self.READERS)}")
         self.reader = self.READERS[reader]()
-        in_dim = self.reader.out_dim + 4
+        in_dim = self.reader.out_dim + CAND_DIM
         self.head = nn.Sequential(
             nn.Linear(in_dim, HEAD_HIDDEN), nn.ReLU(),
             nn.Linear(HEAD_HIDDEN, 1),
@@ -332,7 +401,7 @@ class EdgeRanker(nn.Module):
             A tensor of shape (C,).
         """
         rep = self.reader(graph, cand)
-        features = torch.cat([rep, _candidate_features(cand)], dim=1)
+        features = torch.cat([rep, _candidate_features(graph, cand)], dim=1)
         return self.head(features).squeeze(1)
 
 
@@ -373,8 +442,15 @@ def top_is_improving(scores, gains):
 
 
 def random_relabelling(n, rng):
-    """Return a random permutation of the vertex labels."""
+    """Return a random permutation of the vertex labels.
+
+    Args:
+        n: The number of vertices.
+        rng: A random.Random instance.
+
+    Returns:
+        A list of length n that maps each vertex to its new label.
+    """
     perm = list(range(n))
     rng.shuffle(perm)
     return perm
-
