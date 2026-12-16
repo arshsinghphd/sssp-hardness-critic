@@ -45,7 +45,10 @@ Full design, with diagrams and reasons: `experiment_design.md`.
 - **Models:** `models.py` defines three readers (GNN, CNN, RNN) with a shared
   scoring head. `ranker_data.py` builds candidate sets from the logs.
 - **Training:** `train_full.py` trains on every child of each training
-  parent, with a softmax loss whose target is the best child. Reasons are in
+  parent, with a softmax loss whose target is the best child: the valid
+  child with the highest logged score (ties to the first in log order).
+  This is not the `accepted` child, which is the first improvement the
+  search kept. Reasons are in
   `sampling_discussion/discussion_sampling.md`.
 - **Evaluation:** `evaluate_size.py` applies a saved model to the n = 32
   (validation), 64 and 128 baselines.

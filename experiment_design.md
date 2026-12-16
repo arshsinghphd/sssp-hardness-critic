@@ -127,6 +127,18 @@ Each search writes, in `runs/<prefix>_n<N>_m<M>_k<K>_seed<S>/`:
 - `final.json`: the start, the valid and invalid counts, the final score, and
   the seconds used.
 
+`accepted` marks the child the search moved to: the first child in the
+search's order whose score beat its parent's. It is not the child with the
+highest gain among that parent's children. Each parent has at most one
+accepted child, and the last parent in a chain has none, since the search
+stopped improving there.
+
+The training target is different from `accepted`. It is the best child: the
+valid child with the highest score in its parent's logged set, with ties
+broken by the first in log order. A parent whose children are all invalid,
+or which has no valid child, is skipped. The best child is computed from the
+logged scores, so it needs no further BFD runs.
+
 The full graph is not stored. It is rebuilt by replaying the accepted edits
 from the start graph, which is reproducible from its seed, m and k.
 
