@@ -1,25 +1,28 @@
 """Check the results of a pilot run.
 
-Run with: python check_pilot.py
+Run with: python check_pilot.py          (all sizes)
+          python check_pilot.py 32       (only the sizes listed)
 
-Run it from the project folder, the one that holds runs/. Each check prints
-PASS or FAIL, and the script exits with status 1 if any check fails. The
-searches checked are the ones listed by jobs() in pilot.py.
+Run it from the project folder, the one that holds runs/. Searches whose
+folder does not exist yet are reported as not run and skipped. Each check
+prints PASS or FAIL, and the script exits with status 1 if any check fails.
 
-For each search, the checks replay children.csv in order, keeping the
-current graph as a list in the same order hill.py uses. They check that:
-
-- child numbers run 1, 2, 3, ... and each parent counts the accepted
-  children before it;
-- every edit changes one existing edge's weight, keeps its sign, and
-  changes it to a different value, so m and k stay fixed;
-- each accepted child matches its row in improvements.csv, and its score
-  is higher than the score before it;
-- the valid and invalid counts match final.json and the budget is reached.
-
-On a sample of children (every RESCORE_EVERY-th row, and the last row) the
-child graph is rebuilt and rescored with BFD, and its score and negative-
-cycle flag must match the log.
+Checks:
+- folders and output files: each run search has its three files;
+- timing file: each run search has a row, with no error status;
+- children and improvements replay: for each search, children.csv is
+  replayed in order, keeping the current graph in hill.py's edge order.
+  Child numbers and parent counts are consistent, every edit keeps its
+  sign and changes the weight, each accepted child matches its row in
+  improvements.csv and raises the score, and the valid and invalid counts
+  match final.json and the budget. On a sample of children (every
+  RESCORE_EVERY-th row, and the last) the child graph is rescored with BFD.
+- baseline starts match training: every size has the same m/n and k/n
+  ratios as the training size;
+- training reads only training data: the training size is 32, and the
+  training and validation seeds do not overlap;
+- baseline still improving at the end: each search improved at least once
+  in its last tenth of valid children.
 
 It is a checking script, not a unit test file.
 """
@@ -31,7 +34,8 @@ import sys
 
 from hill import search_folder, start_graph
 from log_format import Child
-from pilot import PREFIX, SIZES, TIMING_PATH, jobs
+from pilot import PREFIX, SIZES, TIMING_PATH, jobs, starts
+from ranker_data import TRAIN_N, TRAIN_SEEDS, VALID_SEEDS
 from search import reachable_from_source, score_graph
 
 MAX_PROBLEMS_SHOWN = 10
@@ -235,6 +239,73 @@ def check_run(n, m, k, seed, budget):
     return problems
 
 
+def check_starts(sizes=None):
+    """Check that every size has the same m/n and k/n ratios as training.
+
+    Because the ratios are shared, a test graph has the same average degree
+    and negative share as a training graph, just larger.
+
+    Args:
+        sizes: The sizes to check, or None for all.
+
+    Returns:
+        A list of problem messages, empty if none.
+    """
+    reference = {(m / TRAIN_N, k / TRAIN_N) for m, k in starts(TRAIN_N)}
+    problems = []
+    for n in sorted(sizes or SIZES):
+        ratios = {(m / n, k / n) for m, k in starts(n)}
+        if ratios != reference:
+            problems.append(f"n={n}: m/n and k/n differ from training")
+    return problems
+
+
+def check_isolation():
+    """Check that the training reader never reads a test size or seed.
+
+    Two graphs of different sizes cannot be the same graph, so the risk is
+    in the data flow: the training split must read n = 32 only, and its
+    seeds must not overlap the validation seed.
+
+    Returns:
+        A list of problem messages, empty if none.
+    """
+    problems = []
+    if TRAIN_N != 32:
+        problems.append("training size is not n = 32")
+    if set(TRAIN_SEEDS) & set(VALID_SEEDS):
+        problems.append("a seed is both training and validation")
+    if any(n == TRAIN_N for n in SIZES if n != TRAIN_N):
+        problems.append("a test size equals the training size")
+    return problems
+
+
+def check_still_improving(n, m, k, seed, budget):
+    """Check the search still improved in its last tenth of the budget.
+
+    A baseline that stopped improving early says little about the budget,
+    and every guided arm would look better by comparison.
+
+    Args:
+        n: The number of vertices.
+        m: The number of edges in the starting graph.
+        k: The number of negative edges in the starting graph.
+        seed: The seed for the search.
+        budget: The number of valid children the run made.
+
+    Returns:
+        A list of problem messages, empty if none.
+    """
+    with open(output_path(n, m, k, seed, "improvements.csv"),
+              newline="") as f:
+        rows = list(csv.DictReader(f))
+    late = [row for row in rows if int(row["valid"]) > 0.9 * budget]
+    if not late:
+        return [f"n={n} m={m} k={k} seed={seed}: no improvement in the "
+                f"last tenth of the budget"]
+    return []
+
+
 def run_each(check, sizes=None):
     """Run one check for every search of the chosen sizes.
 
@@ -280,6 +351,11 @@ def main(argv):
         ("timing file", lambda: check_timing(sizes)),
         ("children and improvements replay",
          lambda: run_each(check_run, sizes)),
+        ("baseline starts match training",
+         lambda: check_starts(sizes)),
+        ("training reads only training data", check_isolation),
+        ("baseline still improving at the end",
+         lambda: run_each(check_still_improving, sizes)),
     ]
     failed = False
     for title, check in checks:
