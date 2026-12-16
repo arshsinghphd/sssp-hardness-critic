@@ -31,16 +31,12 @@ import sys
 import time
 
 from graphs import random_graph
+from log_format import CHILDREN_COLUMNS, Child
 from search import change_weight, measure_graph, reachable_from_source
 
 WORK_KEYS = [
     "rounds", "scans", "relaxations", "updates",
     "heapified", "pops", "pushes",
-]
-
-CHILDREN_COLUMNS = [
-    "child", "parent", "u", "v", "w_old", "w_new",
-    "invalid", "score", "accepted",
 ]
 
 IMPROVEMENT_COLUMNS = [
@@ -151,16 +147,17 @@ def hill_climb(n, m, k, seed, budget, prefix="run"):
             child_score, has_negative_cycle, work = measure_graph(n, child)
             if has_negative_cycle:
                 invalid += 1
-                children.writerow([
-                    attempts, accepted, u, v, w_old, w_new, 1, "", 0,
-                ])
+                children.writerow(Child(
+                    attempts, accepted, u, v, w_old, w_new,
+                    True, None, False,
+                ).to_row())
                 continue
             valid += 1
             is_better = child_score > score
-            children.writerow([
-                attempts, accepted, u, v, w_old, w_new, 0,
-                child_score, int(is_better),
-            ])
+            children.writerow(Child(
+                attempts, accepted, u, v, w_old, w_new,
+                False, child_score, is_better,
+            ).to_row())
             if not is_better:
                 continue
             removed, added = changed
