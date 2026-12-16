@@ -1,37 +1,73 @@
 """The three readers (GNN, CNN, RNN) and the shared scoring head.
 
 Each model scores candidate edits on one parent graph. A reader turns the
-graph into a vector for each candidate, and a shared head maps that vector,
-with the edit's weights, to one number. The highest number is the edit the
-search tries first. Training is in train.py.
+graph into a vector for each candidate edit, and a shared head maps that
+vector, together with the edit's weights, to one number. The highest number
+is the edit the search tries first. Training is in train.py.
 
 Readers:
-    gnn  four message-passing layers, starting from each vertex's degrees and
-         fraction of negative edges. A candidate is represented by its two
-         end vertices.
-    cnn  convolutions over the n x n weight grid. A candidate is represented
-         by its cell, its row mean and its column mean. Labels are shuffled
-         during training.
-    rnn  a two-way GRU over the edge list, sorted by source then target. A
-         candidate is represented by its edge's position in the output.
+    gnn  four message-passing layers. Each vertex starts from its in- and
+         out-degree and its fraction of negative edges. A candidate on
+         edge (u, v) is represented by the vectors of u and v.
+    cnn  convolutions over the n x n weight grid, plus an edge-mask channel.
+         A candidate on (u, v) is represented by its cell, the mean of its
+         row and the mean of its column. Vertices are randomly relabelled
+         during training, since labels carry no meaning.
+    rnn  a two-way GRU over the edge list, sorted by source then target. Each
+         edge is given by its weight and its end vertices' degrees. A
+         candidate is represented by the GRU output at its edge's position.
 
-Inputs are built by make_example from a candidate set (see ranker_data.py).
-pairwise_loss ranks children within one set, with invalid children last.
-top_is_improving is the validation check.
+Inputs:
+    GraphInput holds the parent graph. CandInput holds the candidate edits.
+    make_example builds both from a candidate set (see ranker_data.py).
+
+Loss and checks:
+    pairwise_loss pushes a better child above a worse one within one set.
+    Invalid children have gain -inf, so every valid child ranks above them.
+    top_is_improving says whether the model's top pick improves the graph.
 """
 
-import torch
 from dataclasses import dataclass
+
+import torch
 from torch import nn
 from torch.nn import functional as F
+
 from ranker_data import gain
 
-
 W_SCALE = 1000.0
+DELTA_SCALE = 2000.0
+HEAD_HIDDEN = 64
+
+
+@dataclass
+class GraphInput:
+    """A parent graph as tensors.
+
+    Attributes:
+        n: The number of vertices.
+        uv: Long tensor of shape (m, 2), the (u, v) pair of each edge.
+        w: Float tensor of shape (m,), the weight of each edge.
+    """
+
+    n: int
+    uv: torch.Tensor
+    w: torch.Tensor
 
 
 @dataclass
 class CandInput:
+    """The candidate edits on one parent, as tensors.
+
+    Attributes:
+        edge: Long tensor of shape (C,), each candidate's edge position in
+            the parent's edge list.
+        u: Long tensor of shape (C,), start vertex of each edited edge.
+        v: Long tensor of shape (C,), end vertex of each edited edge.
+        w_old: Float tensor of shape (C,), weight before the edit.
+        w_new: Float tensor of shape (C,), weight after the edit.
+    """
+
     edge: torch.Tensor
     u: torch.Tensor
     v: torch.Tensor
@@ -39,45 +75,77 @@ class CandInput:
     w_new: torch.Tensor
 
 
-@dataclass
-class GraphInput:
-    n: int
-    uv: torch.Tensor
-    w: torch.Tensor
+def make_example(cset, sampled, n, perm=None):
+    """Build the tensors for one training example.
+
+    Args:
+        cset: The CandidateSet the children belong to.
+        sampled: The PlacedChild objects chosen from it (see
+            ranker_data.sample_children).
+        n: The number of vertices.
+        perm: Optional list of length n giving a new label for each vertex.
+            Used for random relabelling in training. None keeps the labels.
+
+    Returns:
+        A tuple (graph, cand, gains). gains is a float tensor of shape (C,)
+        with the score gain of each candidate, or -inf if it is invalid.
+    """
+    mapping = torch.tensor(perm) if perm is not None else None
+    uv = torch.tensor([[u, v] for u, v, _ in cset.parent_edges],
+                      dtype=torch.long)
+    w = torch.tensor([float(w) for _, _, w in cset.parent_edges])
+    u = torch.tensor([p.child.u for p in sampled], dtype=torch.long)
+    v = torch.tensor([p.child.v for p in sampled], dtype=torch.long)
+    if mapping is not None:
+        uv = mapping[uv]
+        u = mapping[u]
+        v = mapping[v]
+    graph = GraphInput(n=n, uv=uv, w=w)
+    cand = CandInput(
+        edge=torch.tensor([p.edge for p in sampled], dtype=torch.long),
+        u=u,
+        v=v,
+        w_old=torch.tensor([float(p.child.w_old) for p in sampled]),
+        w_new=torch.tensor([float(p.child.w_new) for p in sampled]),
+    )
+    gains = torch.tensor([
+        float("-inf") if (g := gain(cset, p)) is None else float(g)
+        for p in sampled
+    ])
+    return graph, cand, gains
 
 
-def build_grid(graph):
-    """Return the (2, n, n) grid for one graph."""
-    grid = torch.zeros(2, graph.n, graph.n)
-    src, dst = graph.uv[:, 0], graph.uv[:, 1]
-    grid[0, src, dst] = graph.w / W_SCALE
-    grid[1, src, dst] = 1.0
-    return grid
+def _candidate_features(cand):
+    """Return the features of the edit itself, one row per candidate.
 
+    Args:
+        cand: The CandInput.
 
-def gather_rows(feat, cand):
-    """Return (C, 3 * channels): cell, row mean and column
-    mean per candidate."""
-    cell = feat[:, cand.u, cand.v].T
-    row_mean = feat.mean(dim=2)[:, cand.u].T
-    col_mean = feat.mean(dim=1)[:, cand.v].T
-    return torch.cat([cell, row_mean, col_mean], dim=1)
+    Returns:
+        A float tensor of shape (C, 4): old and new weight scaled to about
+        [-1, 1], the change scaled the same way, and a flag for a negative
+        edge.
+    """
+    old = cand.w_old / W_SCALE
+    new = cand.w_new / W_SCALE
+    return torch.stack(
+        [old, new, (cand.w_new - cand.w_old) / DELTA_SCALE,
+         (cand.w_old < 0).float()],
+        dim=1,
+    )
 
 
 class CNNReader(nn.Module):
-    """Three convolutions over the weight grid.
-
-    The input has two channels: edge weight ÷ 1000, and an edge mask.
-    Padding keeps the n × n size, so each vertex keeps its own cell.
+    """Three convolutions over the weight grid, with row and column means.
 
     Args:
-        channels: Feature channels in each layer.
+        channels: The number of feature channels in each layer.
     """
+
     def __init__(self, channels=16):
         super().__init__()
         self.conv = nn.Sequential(
-            nn.Conv2d(2, channels, kernel_size=3, padding=1),
-            nn.ReLU(),
+            nn.Conv2d(2, channels, kernel_size=3, padding=1), nn.ReLU(),
             nn.Conv2d(channels, channels, kernel_size=3, padding=1),
             nn.ReLU(),
             nn.Conv2d(channels, channels, kernel_size=3, padding=1),
@@ -85,20 +153,68 @@ class CNNReader(nn.Module):
         self.out_dim = 3 * channels
 
     def forward(self, graph, cand):
-        """Return one representation per candidate edit.
-
-        The graph is turned into an n x n grid of weights with an edge mask,
-        convolved, and each candidate is read from its own cell and from the
-        means of its row and column.
+        """Return one representation per candidate.
 
         Args:
-            graph: GraphInput for the parent graph. If the example was
-                relabelled, its labels are already permuted.
-            cand: CandInput for the candidate edits.
+            graph: The GraphInput. Its labels are already permuted if the
+                caller relabelled the example.
+            cand: The CandInput.
 
         Returns:
-            Tensor of shape (C, 3 * channels), one row per candidate.
+            A tensor of shape (C, 3 * channels): the feature cell at (u, v),
+            the mean over row u, and the mean over column v.
         """
-        grid = build_grid(graph).unsqueeze(0)
-        feat = self.conv(grid)[0]
-        return gather_rows(feat, cand)
+        n = graph.n
+        grid = torch.zeros(2, n, n)
+        src, dst = graph.uv[:, 0], graph.uv[:, 1]
+        grid[0, src, dst] = graph.w / W_SCALE
+        grid[1, src, dst] = 1.0
+        feat = self.conv(grid.unsqueeze(0))[0]
+        cell = feat[:, cand.u, cand.v].T
+        row_mean = feat.mean(dim=2)[:, cand.u].T
+        col_mean = feat.mean(dim=1)[:, cand.v].T
+        return torch.cat([cell, row_mean, col_mean], dim=1)
+
+
+class RNNReader(nn.Module):
+    """A two-way GRU over the edge list, sorted by source then target.
+
+    Args:
+        hidden: The GRU's hidden size in each direction.
+    """
+
+    def __init__(self, hidden=32):
+        super().__init__()
+        self.gru = nn.GRU(input_size=4, hidden_size=hidden,
+                          bidirectional=True, batch_first=True)
+        self.out_dim = 2 * hidden
+
+    def forward(self, graph, cand):
+        """Return one representation per candidate.
+
+        Args:
+            graph: The GraphInput.
+            cand: The CandInput.
+
+        Returns:
+            A tensor of shape (C, 2 * hidden): the GRU output at each
+            candidate's edge position in the sorted list.
+        """
+        n = graph.n
+        src, dst = graph.uv[:, 0], graph.uv[:, 1]
+        m = graph.w.shape[0]
+        ones = torch.ones(m)
+        deg = (torch.zeros(n).index_add(0, src, ones)
+               + torch.zeros(n).index_add(0, dst, ones)) / n
+        neg = (graph.w < 0).float()
+        feat = torch.stack(
+            [graph.w / W_SCALE, neg, deg[src], deg[dst]], dim=1
+        )
+        key = src * n + dst
+        order = torch.argsort(key)
+        seq = feat[order].unsqueeze(0)
+        out, _ = self.gru(seq)
+        out = out[0]
+        inverse = torch.empty_like(order)
+        inverse[order] = torch.arange(m)
+        return out[inverse[cand.edge]]
