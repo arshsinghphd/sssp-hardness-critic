@@ -6,31 +6,34 @@
 ## Summary
 
 I want to find which graphs are hardest for a shortest-path algorithm
-that allows negative weights. A search changes one graph step by step,
-keeping only the changes that raise its score. Each kept change is logged
-with the graph before and after, as the removed and added edges.
+that allows negative weights, and to test whether machine-learning
+models can guide a search toward such graphs. A search changes one graph
+step by step, keeping only the changes that raise its score. Every
+change it tries is logged, kept or not.
 
-The searches keep the number of edges m fixed at its starting value.
-Only weight changes and sign flips are allowed. A first version let
-edges be added and removed, and the chains grew toward near-complete
-graphs, so the score may reward density rather than structure. That
-version is kept as a diagnostic (see Results).
+Each search holds the number of edges m **and** the number of negative
+edges k fixed at their starting values. The only change allowed is a new
+weight for one edge with the same sign as before. Earlier versions let m
+or k drift, and the score then rewarded density or more negative edges
+rather than structure (see Results).
 
-I compare three searches that share the same start, budget and validity
+I compare five searches that share the same starts, budget and validity
 checks, and differ only in how each edit is chosen:
 
 1. **Unguided:** the hill climb with random edits. This is the baseline
    and the source of the training data.
-2. **Edge ranker:** a supervised GNN trained on the logged chains of the
-   unguided search. It ranks candidate edits, and the search applies the
-   best one.
-3. **Edge critic:** a reinforcement-learning GNN that learns from the
-   search's own results, retrained in rounds.
+2. **S-GNN, S-CNN, S-RNN:** three supervised models, each trained on the
+   logged candidate sets of the unguided search. They differ in how they
+   read the graph: a graph neural network (GNN), a convolutional network
+   (CNN) over the weight grid, or a recurrent network (RNN) over the edge
+   list.
+3. **RL:** the best of the three supervised models, fine-tuned by
+   reinforcement learning on its own searches.
 
-My central question: at a larger size than the training size, does a
-guided search reach higher scores than the unguided search, using the
-same budget? The comparison is empirical. There is no known maximum to
-measure against.
+My central question: at sizes larger than the training size, does a
+guided search reach higher scores than the unguided search with the same
+budget, and does RL fine-tuning improve the best supervised model? The
+comparison is empirical. There is no known maximum to measure against.
 
 ## How this project started
 
@@ -97,16 +100,24 @@ reachable negative cycle forces the maximum number of rounds
 (Fact 3.1(3)), so such graphs would tie. The score is the pessimistic
 RAM-model cost (CLRS, Section 2.2), computed in `metrics.py`:
 relaxations + (pops + pushes) × max(1, ⌈log₂ n⌉) + heapified + rounds.
+The search, training and tests all use this score.
 
-The score grows with the number of edges, since each edge adds work to
-the relaxations. A search that changes m can therefore raise its score by
-adding edges. This is why m is held fixed in the main runs.
+The score grows with the number of edges and vertices whether or not a
+graph is hard. Within one run n and m are fixed, so this does not affect
+any decision. When scores from different starts or sizes are reported
+side by side, they are divided by m + n⌈log₂ n⌉, roughly the cost of one
+Dijkstra round, so the normalised score reads as "about this many rounds'
+worth of work". Example: n = 32 and m = 64 give a divisor of 224, so a
+score of 6,206 becomes about 27.7.
 
 ### Graphs
 
-**Negative cycles are included.** Solving SSSP means returning either
-the distances or "a negative cycle is reachable" (CLRS, Section
-22.1).
+**Scope of this pass:** graphs without negative cycles. Solving SSSP
+means returning either the distances or "a negative cycle is reachable"
+(CLRS, Section 22.1), so negative-cycle graphs belong to the problem, but
+the searches here reject any child with one. Planted negative cycles are
+planned for a second pass.
+
 `random_graph(n, m, k, seed=...)` gives a simple graph with exactly
 m edges, k negative, reproducible from its arguments. Weights are
 integers, so comparisons are exact. Negative weights lie in
@@ -114,8 +125,7 @@ integers, so comparisons are exact. Negative weights lie in
 edge (u, v) gets a weight in [p(u) − p(v), max(1000, p(u) − p(v))],
 so it pays back its drop in potential. Potentials are drawn from
 0 to max(n, 1001) − 1, so the largest drop is that value. For n ≤ 1001
-every weight lies in [−1000, 1000]. For n = 1024, downhill weights can
-reach 1023.
+every weight lies in [−1000, 1000].
 Following Cherkassky and Goldberg:
 
 1. **Skeleton without negative cycles.** Each vertex gets a distinct
@@ -127,102 +137,139 @@ Following Cherkassky and Goldberg:
    which may exclude some graphs (open).
    An edge can be negative only if p(v) > p(u), so negative edges
    form a DAG and k ≤ n(n − 1)/2.
-2. **Reachability.** A random cycle through all vertices makes every
-   vertex reachable from s, so m ≥ n. Uphill edges of the cycle are
-   used first as negatives, since that adds no edges. Every cycle
-   contains a downhill edge, so the backbone cannot be a negative cycle.
-3. **Planted negative cycles,** where wanted: cycles of weight-0
+2. **Reachability.** A random Hamiltonian cycle (one cycle through every
+   vertex) makes every vertex reachable from s, so m ≥ n. Uphill edges of
+   the cycle are used first as negatives, since that adds no edges. Every
+   cycle contains a downhill edge, so the backbone cannot be a negative
+   cycle.
+3. **Planted negative cycles** (second pass): cycles of weight-0
    edges plus one −1 edge. `TODO`: count, length, and how they
    count toward k.
 
-### The searches
+### The search loop
 
-All three searches start from the same graph, use the same validity
-rules, and use the same budget. The main runs hold m fixed, so every
-search changes only weights and signs.
+All five searches start from the same graph, use the same validity rule
+and the same budget.
 
-**Hill climb (unguided).** The search keeps one graph. Each attempt
-copies it and makes one change, chosen at random from two kinds in the
-main runs: change a weight, or flip a sign. The first version also
-allowed removing and adding edges (see Summary). The starting graph is
-random, with m edges and k negative edges.
+**Edit.** One move only: pick a random edge and give it a new weight of
+the same sign, never equal to the old one: a value in [−1000, −1] if it
+was negative, in [0, 1000] otherwise. No edge is added or removed and no
+sign changes, so m and k stay fixed. At the sizes used here this is the
+same range as the generator's.
 
-A child counts as valid when it has at least n edges, every vertex is
-reachable from vertex 0, and it has no negative cycle. Invalid children
-are discarded and do not count toward the budget. A valid child replaces
-the current graph only if its score is higher. Each replacement is
-logged with the removed and added edges, so the log is one chain: the
-parent of each row is the row before it.
+**Validity.** With no edge removed, every vertex stays reachable, so
+only a negative cycle can make a child invalid. Every child runs through
+BFD, which is how a negative cycle is found. An invalid child is logged
+but does not count toward the budget. A valid child replaces the current
+graph only if its score is strictly higher.
 
-With m fixed, no edge is removed, so reachability from vertex 0 never
-breaks. Only the negative-cycle check can reject a child.
+**Budget.** Counted in valid children: 1,000,000 per run at the training
+size (n = 32), 100,000 per run at the test sizes (n = 64 and 128).
 
-The search is greedy. It follows one lineage per seed, so two seeds give
-two lineages. It does not keep a grid of different graph types. The
-number of negative edges k is not fixed: flips and changes can alter it.
+**Guided searches.** At each step the search draws C = 64 random edits,
+the model gives each a number, and only the top one is scored with BFD.
+If a timing test of the untrained models at n = 128 shows the network
+takes longer per step than BFD, C drops to 16 for every model. A model
+never replaces BFD: every accepted edit is checked by a real scoring.
 
-**Edge ranker (supervised, to build).** A GNN trained offline on the
-logged chains of the unguided search. Each row gives a graph, one edit,
-and a score change. The input is the graph with a candidate edit, and
-the target is the score gain. At each step, the ranker scores the
-candidate edits, and the search applies the top-ranked one. `TODO`: model
-shape and features.
+The search is greedy and follows one lineage per seed. It never changes
+which vertex pairs are joined or which edges are negative, so each run
+explores the weights of its start graph's edges.
 
-**Edge critic (reinforcement learning, to build).** A GNN that learns
-from the search's own results. The reward is the score gain of each
-applied edit. The model is retrained in rounds on the edits its own
-search produced. `TODO`: algorithm, model shape and features.
+### The models
 
-The labels from the logged chains are lower bounds, since the search may
-miss harder edits.
+Each model has a **reader** that turns the graph into numbers and a small
+multilayer perceptron (MLP) that scores each candidate edit from the
+reader's output plus the old and new weight. Inputs are scaled (weights
+÷ 1000, fractions instead of counts) so values look alike at n = 32, 64
+and 128.
+
+- **GNN:** 4 message-passing layers. Each vertex starts with its in- and
+  out-degree and its fraction of negative edges, and combines its vector
+  with its neighbours' in each layer.
+- **CNN:** reads the n × n grid of edge weights, with a second channel
+  marking which cells hold an edge. It has no fixed-size layer, so it
+  runs at any n. Vertices are randomly relabelled during training.
+- **RNN:** a two-way gated recurrent unit (GRU) reads the edge list,
+  sorted by source then target, with each edge given by its weight and
+  its end vertices' degrees.
+
+**Supervised training.** On candidate sets from the n = 32 unguided runs:
+each example takes C children of one parent, always keeping the accepted
+one, with a pairwise ranking loss that pushes better children above worse
+ones and invalid children below all valid ones. The GNN's depth is fixed;
+the other sizes are chosen on the validation seed.
+
+**RL fine-tuning.** The supervised model whose top pick improves the
+graph most often on the validation seed keeps training on its own
+searches at n = 32. It picks one of C candidates (a random one with
+probability ε during training only), the reward is the scored child's
+relative gain (gain ÷ parent score), and the network learns to predict
+that reward. Searches and retraining alternate in rounds, capped at 18
+million valid children in total, the same as the supervised training
+data. Both totals are reported with the results.
 
 ### Logging
 
-Each replacement is logged as one row of `improvements.csv`, with the
-removed and added edges, the score before and after, m, k, and the seven
-BFD counts. The full graph is not stored. It is rebuilt by replaying the
-edits in order from the start graph, which `check_pilot.py` also does. The
-start graph is reproducible from its seed, m and k.
+Each search writes, in `runs/<prefix>_n<N>_m<M>_k<K>_seed<S>/`:
 
-Attempts that were rejected or did not raise the score are not logged yet,
-so the training data has positive examples only. `TODO`: decide whether to
-log rejected and non-improving attempts, which would supply negative
-examples and show how often validity fails.
+- `children.csv` (`TODO`: to add to `hill.py`): one row per child,
+  accepted or not, with columns
+  `child, parent, u, v, w_old, w_new, invalid, score, accepted`.
+  `parent` counts accepted edits so far, so rows with the same `parent`
+  form one candidate set. `invalid` is 1 for a negative-cycle child,
+  whose `score` is left empty. RL searches write the same format, one row
+  per scored child.
+- `improvements.csv`: one row per accepted replacement, with the removed
+  and added edges, the score before and after, m, k, and the seven BFD
+  counts.
+- `final.json`: the start, the final score and the counts.
+
+The full graph is not stored. It is rebuilt by replaying the accepted
+edits from the start graph, which is reproducible from its seed, m and k.
+Other cost measures, for reporting, come from rescoring replayed graphs.
 
 ## Evaluation
 
-- **Training:** n = 32, six starts (m = 2n, 4n, 8n; k = n/4, n), two
-  seeds, 1,000,000 valid children per run, with m fixed. `TODO`: run.
-- **Test:** n = 128, the same six starts, two seeds, 100,000 valid children
-  per run, with m fixed. `TODO`: run. These runs are never used for training.
-- **Guided arms (to run):** the edge ranker and the edge critic at n = 128,
-  with the same starts, seeds, budget and fixed m.
-- **Comparison:** per start and seed, compare the best score each search
-  reaches at the same budget, and the valid children and BFD calls each
-  needs to reach it. Report both seeds for each start, not an average.
-  `TODO`: the exact metric and the test for "higher".
-- **Known hard instances:** the Section 6 graph is the known worst case for
-  BFD, with n − 1 rounds. I can check each search against it, but it is not
-  a certified maximum. The BAD families are built for other algorithms and
-  are not used.
+- **Training data:** n = 32, six starts (m = 2n, 4n, 8n; k = n/4, n),
+  four seeds: seeds 0 to 2 for training, seed 3 for validation.
+  `TODO`: run.
+- **Test sizes:** n = 64 (main test) and n = 128 (second test), the same
+  six starts with m/n and k/n kept, two seeds each, run for the unguided
+  search and all four guided searches. Test runs are never used for
+  training or model choice. `TODO`: run.
+- **Primary measure:** for each start and seed, d = (S_guided −
+  S_unguided) ÷ S_unguided, where S is the best score reached within the
+  budget.
+- **Test:** a two-sided Wilcoxon signed-rank test on each guided search's
+  12 values of d, with Holm's correction over the 4 guided searches,
+  applied separately at n = 64 and n = 128.
+- **Also reported:** score curves over the budget, valid children needed
+  to match the unguided final score, acceptance rates, wall-clock time,
+  and both seeds per start. For each guided search, the scaling drop
+  (median d at n = 64 minus median d at n = 128) is reported as a
+  description, not a test.
+- **Validation check:** on the held-out seed, a model's top pick must be
+  an improving edit more often than a random pick, or it is not run at
+  either test size.
+- **Fixed before any test run:** C, model sizes, ε, the RL budget, the
+  measure and the test. Each guided search is one trained model.
+- **Known hard instances:** the Section 6 graph is the known worst case
+  for BFD, with n − 1 rounds. I can check each search against it, but it
+  is not a certified maximum. The BAD families are built for other
+  algorithms and are not used.
 
 ## Results
 
-### Diagnostic: the first version (m free)
+### Diagnostic 1: m free
 
 The first pilot allowed edges to be added and removed. It finished 24
-runs, and all pass `check_pilot.py`. These are diagnostic only.
-
-Timings:
+runs, and all passed `check_pilot.py`. These are diagnostic only.
 
 | Size | Budget | Time per run | Time per valid child |
 |---|---|---|---|
 | n = 32 | 1,000,000 | 2,039 to 3,900 s | 2.0 to 3.9 ms |
 | n = 128 | 100,000 | 3,246 to 7,460 s | 32 to 75 ms |
-
-The whole pilot took 11,189 s of wall time and about 108,000 core-seconds,
-so roughly 10 cores were busy on average. Its runs were scheduled in two
-waves: the n=32 runs first, then the n=128 runs as workers freed up.
 
 The chains grew denser. The largest edge count per run:
 
@@ -232,27 +279,30 @@ The chains grew denser. The largest edge count per run:
 | n = 128 (of 16,256) | 9,875 to 15,857 | 61% to 98% |
 
 So all six starts drifted toward dense graphs, and the starting m barely
-mattered. This is why the main runs fix m.
+mattered. This is why m is fixed. The logs were deleted after these
+numbers were recorded, so they can no longer be rechecked.
 
-Improvements logged (about 15,000 at n = 32, about 167,000 at n = 128),
-and the 18 GB folder were the largest effects of that density. The
-`edges` column was dropped from the logs, which is why the folder is
-now much smaller.
+### Diagnostic 2: m fixed, k free
 
-### Main runs (m fixed)
+The second pilot kept m fixed but allowed sign flips, so k could change.
+It ran 24 searches (12 workers). Times per run:
 
-`TODO`: run the fixed-m pilot, then record timings, improvements per run,
-the final scores, and the checker's result here.
+| Size | Start | Time per run |
+|---|---|---|
+| n = 32 | m = 64 | 431 to 776 s |
+| n = 32 | m = 128 | 1,103 to 1,355 s |
+| n = 32 | m = 256 | 2,019 to 2,400 s |
+| n = 128 | m = 256 | 766 to 979 s |
+| n = 128 | m = 512 | 1,460 to 1,920 s |
+| n = 128 | m = 1,024 | `TODO`: from `pilot_timing.csv` |
 
-## Search budget
+These runs let k drift, so they do not match the final search and are
+not used as training data or baseline. `TODO`: run `check_pilot.py` on
+them, and check how far k drifted.
 
-Each search is one chain of mutations, so it uses one processor core and
-cannot be split across cores. More cores let more searches run side by
-side, but they do not make one search faster. Time is the limit.
+### Main runs (m and k fixed)
 
-With m fixed, the graphs stay at their starting density, so the runs should
-be faster than the first version's dense n=128 runs. `TODO`: measure the
-time per valid child for the fixed-m runs.
+`TODO`: training runs, test baselines, guided runs.
 
 ## Limitations
 
@@ -265,21 +315,24 @@ follows one lineage per seed, so it can miss hard graphs that need a
 temporary loss of score to reach. The results are the best found under
 the budget, not true maxima.
 
-With m fixed, the search cannot use density to raise its score, but
-the number of negative edges k still changes, and the score may favour
-some k over others for reasons unrelated to structure. The score still
-counts relaxations, so comparing scores across different m would need a
-normalized score, which I have not built.
+Each run explores only the weights of its start graph's edges. The
+supervised models learn from graphs the unguided search visited, while
+guided searches visit others. Sizes 64 and 128 are 2 and 4 times the
+training size; the CNN and RNN depend on vertex order, which has no
+meaning in a graph; 4 GNN layers reach only part of the sparsest test
+graphs (at most 31 vertices at average degree 2). Training uses 18
+chains, each test comparison 12 pairs, and each guided search is one
+trained model, so small differences may be noise or training luck.
 
 ## Repository
 
 `bfd.py` (BFD), `metrics.py` (search score), `graphs.py` (helpers,
 reference Bellman–Ford, generator), `search.py` (mutation moves and
 scoring), `hill.py` (hill-climbing search with logging), `pilot.py`
-(runs the unguided searches at the training and test sizes),
-`check_pilot.py` (checks the logged chains), `slim_logs.py` (removes the
-`edges` column from the first version's logs), `annotated-references.md`.
-Tests: `test_bfd.py` and `test_graphs.py`.
+(runs the unguided searches), `check_pilot.py` (checks the logged
+chains), `ranker.py` (data loading for the models, to be extended),
+`ranker_data.py` (empty), `MUTATION_BUDGET.md`, `annotated-references.md`.
+Tests: `test_bfd.py`, `test_graphs.py` and `test_ranker.py`.
 
 ## References
 
