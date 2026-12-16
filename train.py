@@ -64,3 +64,30 @@ def train_epoch(model, optimizer, rng, reader):
         total += loss.item()
         count += 1
     return total / max(count, 1)
+
+
+def evaluate(model):
+    """Score the model on the validation seed.
+
+    Args:
+        model: The EdgeRanker to score.
+
+    Returns:
+        A tuple (top_rate, random_rate). top_rate is the fraction of sets
+        where the top pick improves the graph. random_rate is the expected
+        fraction for a random pick, the baseline the model must beat.
+    """
+    model.eval()
+    rng = random.Random(0)
+    top_hits = 0.0
+    random_hits = 0.0
+    sets = 0
+    with torch.no_grad():
+        for cset in iter_split(VALID_SEEDS, TRAIN_N):
+            sampled = sample_children(cset, CANDIDATES, rng)
+            graph, cand, gains = make_example(cset, sampled, TRAIN_N)
+            scores = model(graph, cand)
+            top_hits += float(top_is_improving(scores, gains))
+            random_hits += float((gains > 0).float().mean())
+            sets += 1
+    return top_hits / max(sets, 1), random_hits / max(sets, 1)
