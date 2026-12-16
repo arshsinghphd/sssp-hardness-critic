@@ -5,7 +5,8 @@ Usage:
 
 Each training set is scored in full: all of its children go through the
 model, with no sampling. The loss is a softmax over the whole set, with the
-best child (highest valid gain) as the target. Each set is one training step.
+accepted child as the target. Parents without one are skipped.
+Each set is one training step.
 
 Evaluation reports two things on the validation seed:
     full     the top pick over all children of each set, and the true
@@ -27,7 +28,7 @@ from ranker_data import (
     TRAIN_N,
     TRAIN_SEEDS,
     VALID_SEEDS,
-    best_child_index,
+    accepted_child_index,
     iter_split,
 )
 
@@ -39,13 +40,13 @@ MODEL_DIR = "runs/models"
 def listwise_loss(scores, target):
     """Return the softmax loss over one whole candidate set.
 
-    The target is the position of the best child (see
-    ranker_data.best_child_index). The loss is small when the model gives
+    The target is the position of the accepted child (see
+    ranker_data.accepted_child_index). The loss is small when the model gives
     that child the highest score relative to all others in the set.
 
     Args:
         scores: Float tensor of shape (C,), the model's scores.
-        target: Integer index of the best child in the set.
+        target: Integer index of the accepted child in the set.
 
     Returns:
         A scalar tensor: logsumexp(scores) minus the target's score.
@@ -68,7 +69,7 @@ def train_epoch(model, optimizer, rng, reader):
     model.train()
     total, count = 0.0, 0
     for cset in iter_split(TRAIN_SEEDS, TRAIN_N):
-        target = best_child_index(cset)
+        target = accepted_child_index(cset)
         if target is None:
             continue
         perm = random_relabelling(TRAIN_N, rng) if reader == "cnn" else None

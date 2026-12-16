@@ -188,27 +188,23 @@ def _advance(edges, group, score):
     return child.score
 
 
-def best_child_index(cset):
-    """Return the position of the best child in a candidate set, or None.
+def accepted_child_index(cset):
+    """Return the position of the accepted child in a candidate set, or None.
 
-    The best child is the valid child with the highest gain over its parent.
-    Ties go to the first child in log order. The accepted child is not used.
+    The accepted child is the valid child that became the next parent. It is
+    the only improving child in its set, so it is also the highest-gain child.
+    A set with no accepted child (the last parent in a chain) returns None.
 
     Args:
         cset: The candidate set.
 
     Returns:
-        The index into cset.children of the best valid child, or None if no
-        child is valid.
+        The index into cset.children of the accepted child, or None.
     """
-    best, best_gain = None, None
     for i, placed in enumerate(cset.children):
-        g = gain(cset, placed)
-        if g is None:
-            continue
-        if best is None or g > best_gain:
-            best, best_gain = i, g
-    return best
+        if placed.child.accepted and not placed.child.invalid:
+            return i
+    return None
 
 
 def run_folders(seeds, n=TRAIN_N):
