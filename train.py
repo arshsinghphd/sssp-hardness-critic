@@ -91,3 +91,33 @@ def evaluate(model):
             random_hits += float((gains > 0).float().mean())
             sets += 1
     return top_hits / max(sets, 1), random_hits / max(sets, 1)
+
+
+def main():
+    """Parse the arguments, train, report each epoch, and save the model."""
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("reader", choices=["gnn", "cnn", "rnn"])
+    parser.add_argument("--epochs", type=int, default=5)
+    parser.add_argument("--seed", type=int, default=0)
+    args = parser.parse_args()
+
+    torch.manual_seed(args.seed)
+    rng = random.Random(args.seed)
+    model = EdgeRanker(args.reader)
+    optimizer = torch.optim.Adam(model.parameters(), lr=LEARNING_RATE)
+
+    for epoch in range(1, args.epochs + 1):
+        loss = train_epoch(model, optimizer, rng, args.reader)
+        top, baseline = evaluate(model)
+        print(f"epoch {epoch}: loss {loss:.4f}  "
+              f"top pick improves {top:.3f}  "
+              f"random pick improves {baseline:.3f}")
+
+    os.makedirs(MODEL_DIR, exist_ok=True)
+    path = os.path.join(MODEL_DIR, f"{args.reader}_seed{args.seed}.pt")
+    torch.save(model.state_dict(), path)
+    print("saved", path)
+
+
+if __name__ == "__main__":
+    main()
