@@ -31,7 +31,7 @@ import sys
 
 from hill import search_folder, start_graph
 from log_format import Child
-from pilot import PREFIX, TIMING_PATH, jobs
+from pilot import PREFIX, SIZES, TIMING_PATH, jobs
 from search import reachable_from_source, score_graph
 
 MAX_PROBLEMS_SHOWN = 10
@@ -57,14 +57,21 @@ def output_path(n, m, k, seed, name):
     return os.path.join(search_folder(n, m, k, seed, PREFIX), name)
 
 
-def check_folders():
-    """Check that every search folder has its output files.
+def check_folders(sizes=None):
+    """Check that every run search folder has its output files.
+
+    A search with no folder at all is reported as not run, not as missing.
+
+    Args:
+        sizes: The sizes to check, or None for all.
 
     Returns:
         A list of problem messages, empty if none.
     """
     problems = []
-    for n, m, k, seed, _ in jobs():
+    for n, m, k, seed, _ in jobs(sizes):
+        if not os.path.isdir(search_folder(n, m, k, seed, PREFIX)):
+            continue
         for name in ("children.csv", "improvements.csv", "final.json"):
             path = output_path(n, m, k, seed, name)
             if not os.path.exists(path):
@@ -72,8 +79,14 @@ def check_folders():
     return problems
 
 
-def check_timing():
-    """Check the timing file has a row for each search and a total.
+def check_timing(sizes=None):
+    """Check the timing file has a row for each run search, with no error.
+
+    A search with no folder yet is not expected in the file. Rows from
+    other sizes are ignored, and the total rows are not counted.
+
+    Args:
+        sizes: The sizes to check, or None for all.
 
     Returns:
         A list of problem messages, empty if none.
@@ -81,19 +94,20 @@ def check_timing():
     if not os.path.exists(TIMING_PATH):
         return [f"missing {TIMING_PATH}"]
     with open(TIMING_PATH, newline="") as f:
-        rows = list(csv.DictReader(f))
-    searches = [row for row in rows if row["n"] != "total"]
+        rows = [row for row in csv.DictReader(f) if row["n"] != "total"]
+    by_key = {(r["n"], r["m"], r["k"], r["seed"]): r for r in rows}
     problems = []
-    if len(searches) != len(jobs()):
-        problems.append(f"expected {len(jobs())} search rows, "
-                        f"found {len(searches)}")
-    if len(rows) - len(searches) != 1:
-        problems.append("expected exactly one total row")
-    for row in searches:
-        if row["status"] == "error":
-            problems.append(f"search failed: n={row['n']} m={row['m']} "
-                            f"k={row['k']} seed={row['seed']} "
-                            f"(see runs/pilot.log)")
+    for n, m, k, seed, _ in jobs(sizes):
+        if not os.path.isdir(search_folder(n, m, k, seed, PREFIX)):
+            continue
+        key = (str(n), str(m), str(k), str(seed))
+        row = by_key.get(key)
+        if row is None:
+            problems.append(f"no timing row for n={n} m={m} k={k} "
+                            f"seed={seed}")
+        elif row["status"] == "error":
+            problems.append(f"search failed: n={n} m={m} k={k} "
+                            f"seed={seed} (see runs/pilot.log)")
     return problems
 
 
@@ -207,7 +221,9 @@ def check_run(n, m, k, seed, budget):
     if len(rows) != int(final["attempts"]):
         problems.append(f"{where}: children rows differ from attempts")
     if valid_so_far != budget or int(final["valid"]) != budget:
-        problems.append(f"{where}: valid children do not reach budget {budget}")
+        problems.append(
+            f"{where}: valid children do not reach budget {budget}"
+        )
     if invalid_so_far != int(final["invalid"]):
         problems.append(f"{where}: invalid count differs from final.json")
     if accepted_so_far != int(final["improvements"]):
@@ -219,33 +235,51 @@ def check_run(n, m, k, seed, budget):
     return problems
 
 
-def run_each(check):
-    """Run one check for every search.
+def run_each(check, sizes=None):
+    """Run one check for every search of the chosen sizes.
+
+    Searches whose folder does not exist yet are skipped, and counted in
+    the output as not run.
 
     Args:
         check: A function taking (n, m, k, seed, budget) and returning
             problems.
+        sizes: The sizes to check, or None for all.
 
     Returns:
         A list of all the problem messages.
     """
     problems = []
-    for job in jobs():
+    for job in jobs(sizes):
+        if not os.path.isdir(search_folder(job[0], job[1], job[2], job[3],
+                                           PREFIX)):
+            continue
         problems.extend(check(*job))
     return problems
 
 
-def main():
+def main(argv):
     """Run every check, print the results, and return the exit status.
+
+    Args:
+        argv: Optional sizes to check, such as ["32"]. None or empty means
+            all sizes.
 
     Returns:
         0 if every check passes, otherwise 1.
     """
+    sizes = [int(a) for a in argv] or None
+    if sizes is not None and any(n not in SIZES for n in sizes):
+        raise SystemExit(f"sizes must be among {sorted(SIZES)}")
+    not_run = [job for job in jobs(sizes)
+               if not os.path.isdir(search_folder(job[0], job[1], job[2],
+                                                  job[3], PREFIX))]
+    print(f"not run yet: {len(not_run)} of {len(jobs(sizes))} searches")
     checks = [
-        ("folders and output files", check_folders),
-        ("timing file", check_timing),
+        ("folders and output files", lambda: check_folders(sizes)),
+        ("timing file", lambda: check_timing(sizes)),
         ("children and improvements replay",
-         lambda: run_each(check_run)),
+         lambda: run_each(check_run, sizes)),
     ]
     failed = False
     for title, check in checks:
@@ -261,4 +295,4 @@ def main():
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(main(sys.argv[1:]))
