@@ -122,7 +122,8 @@ def make_example(cset, sampled, n, perm=None):
     u = torch.tensor([p.child.u for p in sampled], dtype=torch.long)
     v = torch.tensor([p.child.v for p in sampled], dtype=torch.long)
 
-    dist, neg, on_sp = parent_features(n, cset.parent_edges)
+    feats = parent_features(n, cset.parent_edges)
+    dist, neg, on_sp = feats["dist"], feats["neg"], feats["on_sp"]
     if any(d == float("inf") for d in dist):
         raise ValueError("a vertex is unreachable from vertex 0")
     dist_t = torch.tensor(dist, dtype=torch.float) / (n * W_SCALE)
