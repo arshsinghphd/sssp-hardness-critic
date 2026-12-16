@@ -1,24 +1,20 @@
-"""Mutation moves and scoring for negative-weight graphs.
+"""Weight-change move and scoring for negative-weight graphs.
 
-A mutation copies a graph and changes one edge. The caller then checks the
-child against two rules:
+The search changes one edge's weight at a time. The new weight keeps the
+sign of the old one: a negative edge gets a new weight in [W_LOW, -1], and a
+non-negative edge (zero included) gets a new weight in [0, W_HIGH]. The
+weight is never equal to the old one. No edge is added or removed and no
+sign changes, so the number of edges m and the number of negative edges k
+stay fixed, and the vertex pairs (u, v) never change.
 
-Rule 1: every vertex is reachable from vertex 0.
-Rule 2: the child has no directed cycle with negative total weight.
+Because no edge is removed, every vertex stays reachable from vertex 0. The
+only way a child can be invalid is a negative cycle, which BFD detects.
 
-Which rule a move can break:
-
-- Removing an edge can break Rule 1, because it can remove the only path to
-  a vertex. It cannot create a negative cycle, because it only deletes
-  cycles.
-- Adding an edge cannot break Rule 1. It can create a negative cycle.
-- Lowering a weight cannot break Rule 1. It can create a negative cycle.
-- Raising a weight cannot break either rule. It only increases the total of
-  every cycle through that edge.
-
-A change sets a weight to a new value, so it can lower or raise a weight.
-A flip negates a weight, which is a lower or a raise depending on the sign.
-For those two moves the caller must check both rules.
+Functions:
+    change_weight    return a copy of a graph with one weight changed
+    reachable_from_source  check that every vertex is reachable from 0
+    measure_graph    run BFD and return the RAM-model score and raw counts
+    score_graph      run BFD and return the score and the cycle flag
 
 The search itself is in hill.py.
 """
@@ -27,145 +23,43 @@ from bfd import bfd
 from graphs import to_adj
 from metrics import ram_cost
 
-# Range for the weights a mutation writes. This is fixed at -1000 to 1000.
-# It matches random_graph for n up to 1001, but for larger n the generator
-# lets downhill edges reach n - 1, which a mutation does not do.
+# Range for new weights. Negative weights lie in [W_LOW, -1] and
+# non-negative weights in [0, W_HIGH]. This matches random_graph for n up
+# to 1001.
 W_LOW = -1000
 W_HIGH = 1000
 
-# The four move kinds. Removing or adding an edge changes m.
-ALL_MOVES = ("remove", "add", "change", "flip")
 
+def change_weight(n, edges, rng):
+    """Return a copy of a graph with one random edge given a new weight.
 
-def mutate(n, edges, rng):
-    """Return a copy of a graph with one random change.
-
-    The function does not check Rule 1 or Rule 2. The caller must do that.
+    The edge is chosen uniformly from the m edges. Its new weight has the
+    same sign as the old one and differs from it.
 
     Args:
-        n: The number of vertices.
+        n: The number of vertices. Not used, kept so the signature matches
+            the other search functions.
         edges: The edge list, as (u, v, w) triples. It is not changed.
         rng: A random.Random instance.
 
     Returns:
-        A new edge list with one change applied.
-    """
-    _, child = mutate_with_move(n, edges, rng)
-    return child
-
-
-def mutate_with_move(n, edges, rng, kinds=ALL_MOVES):
-    """Return the kind of change and the changed copy of a graph.
-
-    The four kinds are tried in a random order, and the first one that
-    applies is used. A kind does not apply when, for example, the graph
-    has no edges to remove.
-
-    Args:
-        n: The number of vertices.
-        edges: The edge list, as (u, v, w) triples. It is not changed.
-        rng: A random.Random instance.
-
-    Returns:
-        A tuple (move, child). move is one of "remove", "add", "change"
-        or "flip". child is the new edge list.
+        A new edge list of the same length, with one weight changed.
 
     Raises:
-        RuntimeError: If no kind applies to the graph.
-    """
-    moves = [(name, MOVE_FUNCTIONS[name]) for name in kinds]
-    rng.shuffle(moves)
-    for name, move in moves:
-        child = move(n, edges, rng)
-        if child is not None:
-            return name, child
-    raise RuntimeError("no mutation applies to this graph")
-
-
-def _remove_edge(n, edges, rng):
-    """Return a copy without one random edge, or None if there are none.
-
-    Args:
-        n: The number of vertices. Not used.
-        edges: The edge list.
-        rng: A random.Random instance.
-
-    Returns:
-        The new edge list, or None.
+        ValueError: If the graph has no edges.
     """
     if not edges:
-        return None
-    i = rng.randrange(len(edges))
-    return [*edges[:i], *edges[i + 1:]]
-
-
-def _add_edge(n, edges, rng):
-    """Return a copy with one edge added on a random missing pair.
-
-    The new edge's weight is drawn from [W_LOW, W_HIGH].
-
-    Args:
-        n: The number of vertices.
-        edges: The edge list.
-        rng: A random.Random instance.
-
-    Returns:
-        The new edge list, or None if every ordered pair already has an
-        edge.
-    """
-    if len(edges) >= n * (n - 1):
-        return None
-    taken = {(u, v) for u, v, _ in edges}
-    while True:
-        u = rng.randrange(n)
-        v = rng.randrange(n)
-        if u != v and (u, v) not in taken:
-            break
-    w = rng.randint(W_LOW, W_HIGH)
-    return [*edges, (u, v, w)]
-
-
-def _change_weight(n, edges, rng):
-    """Return a copy with one random edge given a different weight.
-
-    The new weight is drawn from [W_LOW, W_HIGH] and is never equal to the
-    old one.
-
-    Args:
-        n: The number of vertices. Not used.
-        edges: The edge list.
-        rng: A random.Random instance.
-
-    Returns:
-        The new edge list, or None if there are no edges.
-    """
-    if not edges:
-        return None
+        raise ValueError("cannot change a weight in a graph with no edges")
     i = rng.randrange(len(edges))
     u, v, old = edges[i]
+    if old < 0:
+        low, high = W_LOW, -1
+    else:
+        low, high = 0, W_HIGH
     new = old
     while new == old:
-        new = rng.randint(W_LOW, W_HIGH)
+        new = rng.randint(low, high)
     return [*edges[:i], (u, v, new), *edges[i + 1:]]
-
-
-def _flip_sign(n, edges, rng):
-    """Return a copy with one random non-zero weight negated.
-
-    Args:
-        n: The number of vertices. Not used.
-        edges: The edge list.
-        rng: A random.Random instance.
-
-    Returns:
-        The new edge list, or None if every weight is zero.
-    """
-    candidates = [i for i, (_, _, w) in enumerate(edges) if w != 0]
-    if not candidates:
-        return None
-    i = rng.choice(candidates)
-    u, v, w = edges[i]
-    return [*edges[:i], (u, v, -w), *edges[i + 1:]]
 
 
 def reachable_from_source(n, edges):
@@ -220,11 +114,3 @@ def score_graph(n, edges):
     """
     score, has_negative_cycle, _ = measure_graph(n, edges)
     return score, has_negative_cycle
-
-
-MOVE_FUNCTIONS = {
-    "remove": _remove_edge,
-    "add": _add_edge,
-    "change": _change_weight,
-    "flip": _flip_sign,
-}
