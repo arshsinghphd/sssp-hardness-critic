@@ -127,11 +127,10 @@ Each search writes, in `runs/<prefix>_n<N>_m<M>_k<K>_seed<S>/`:
 - `final.json`: the start, the valid and invalid counts, the final score, and
   the seconds used.
 
-`accepted` marks the child the search moved to: the valid child whose score
-beat its parent's. Within a parent's set, every child before the accepted one
-was rejected, so the accepted child is also the only improving child in its
-set, and the highest-scoring one. Each parent has at most one accepted child.
-The last parent in a chain has none, and is not used in training.
+The training target is the best child: the valid child with the highest score
+in its parent's logged set, with ties broken by the first in log order. A
+parent with no valid child is skipped. The best child is computed from the
+logged scores, so it needs no further BFD runs.
 
 The full graph is not stored. It is rebuilt by replaying the accepted edits
 from the start graph, which is reproducible from its seed, m and k.
@@ -172,9 +171,9 @@ validation. The n = 64 and n = 128 logs are never read in training or model
 choice.
 
 **Target.** Each training parent is one step. All of its logged children
-(valid and invalid) are scored by the model. The target is the accepted child,
-and the loss is a softmax over the set, pushing the accepted child to the top.
-A parent with no accepted child (the last parent in a chain) is skipped.
+(valid and invalid) are scored by the model. The target is the best child, and
+the loss is a softmax over the set, pushing the best child to the top. A parent
+with no valid child is skipped.
 
 **Why every child, not a sample.** A parent's children form a candidate set,
 and most sets are small while a few hold almost all the children (about 17%

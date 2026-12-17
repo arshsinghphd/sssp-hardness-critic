@@ -1,8 +1,7 @@
 # Learning which graphs are hard for negative-weight shortest paths
 
 > **Status.** The pipeline is built and checked. The main comparison (guided
-> versus unguided search, per matched pair) is not yet complete. One pair
-> has been run and is reported below.
+> versus unguided search, per matched pair) is not yet complete.
 
 ## Question
 
@@ -45,8 +44,10 @@ Full design, with diagrams and reasons: `experiment_design.md`.
 - **Models:** `models.py` defines three readers (GNN, CNN, RNN) with a shared
   scoring head. `ranker_data.py` builds candidate sets from the logs.
 - **Training:** `train_full.py` trains on every child of each training
-  parent, with a softmax loss whose target is the accepted child. Parents
-  with no accepted child are skipped. Reasons are in
+  parent, with a softmax loss whose target is the best child: the valid
+  child with the highest logged score (ties to the first in log order).
+  This is not the `accepted` child, which is the first improvement the
+  search kept. Reasons are in
   `sampling_discussion/discussion_sampling.md`.
 - **Evaluation:** `evaluate_size.py` applies a saved model to the n = 32
   (validation), 64 and 128 baselines.
@@ -73,18 +74,6 @@ pick over the true random rate. Seed 0 and seed 1 agree.
 
 These are proxies. They show the model ranks well, not that a guided search
 ends harder.
-
-### Guided search: one matched pair (not a result yet)
-
-n = 64, m = 128, k = 16, seed 0, budget 100,000 valid children, GNN seed 0.
-
-| Run | Final score | Improvements | Invalid children |
-| --- | --- | --- | --- |
-| Unguided | 12,958 | 187 | (see its `children.csv`) |
-| Guided | 5,766 | 40 | 3,192 |
-
-On this pair the guided search ended lower, and it stalled early. One pair
-is not enough to conclude anything, and the primary test needs all pairs.
 
 ## Limits
 
@@ -116,8 +105,6 @@ python pilot.py 32                       # training runs (done)
 python pilot.py 64 128                   # test baselines (done)
 python check_pilot.py                    # check all runs
 python train_full.py gnn --epochs 3     # train a model
-python evaluate_size.py gnn runs/models/gnn_seed0_full.pt --n 64
-python hill.py 64 128 16 0 100000 --reader gnn --model runs/models/gnn_seed0_full.pt
 ```
 
 ## References
