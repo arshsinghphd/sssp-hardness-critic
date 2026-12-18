@@ -1,0 +1,322 @@
+\documentclass[aspectratio=169]{beamer}
+\usetheme{Madrid}
+\usecolortheme{default}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta, positioning, calc, fit, backgrounds}
+\usepackage{booktabs}
+
+\title{Learning to find harder shortest-path graphs}
+\subtitle{Three training designs}
+\author{Arsh}
+\date{December 2026}
+
+\tikzset{
+  node/.style={circle, draw, minimum size=7mm, inner sep=1pt, font=\small},
+  par/.style={circle, draw, fill=blue!15, minimum size=8mm, inner sep=1pt, font=\small\bfseries},
+  acc/.style={circle, draw, fill=green!30, minimum size=7mm, inner sep=1pt, font=\small},
+  rej/.style={circle, draw, fill=red!12, minimum size=7mm, inner sep=1pt, font=\small},
+  inv/.style={circle, draw, dashed, minimum size=7mm, inner sep=1pt, font=\small, gray},
+  arr/.style={-{Stealth[length=2.5mm]}, thick},
+  thinarr/.style={-{Stealth[length=2mm]}, gray},
+}
+
+\begin{document}
+
+
+%--------------------------------------------------------------
+\begin{frame}
+  \titlepage
+\end{frame}
+
+%--------------------------------------------------------------
+\begin{frame}{The search we are trying to guide}
+  \begin{columns}[T]
+    \begin{column}{0.55\textwidth}
+      \begin{itemize}
+        \item Start from a random graph $G_0$ with fixed $n$, $m$, $k$.
+        \item Make one random edit: change one weight, keep its sign.
+        \item Score the child with BFD (cost = RAM-model score).
+        \item Keep the child only if its score is higher.
+        \item Repeat until 100{,}000 valid children are scored.
+      \end{itemize}
+    \end{column}
+    \begin{column}{0.4\textwidth}
+      \centering
+      \begin{tikzpicture}[scale=0.9]
+        \node[par] (g0) at (0,0) {$G_0$};
+        \node[rej] (c1) at (1.6,0.9) {};
+        \node[rej] (c2) at (1.6,0) {};
+        \node[rej] (c3) at (1.6,-0.9) {};
+        \draw[thinarr] (g0) -- (c1);
+        \draw[thinarr] (g0) -- (c2);
+        \draw[thinarr] (g0) -- (c3);
+        \node[acc] (g1) at (3.4,0) {$G_1$};
+        \draw[arr] (g0) -- node[above, font=\small]{accepted} (g1);
+        \node[par] (g1p) at (3.4,-2) {};
+        \node[font=\footnotesize, align=center] at (1.6,-1.8) {rejected children\\(stay in parent's set)};
+      \end{tikzpicture}
+    \end{column}
+  \end{columns}
+  \vspace{0.3cm}
+  \small The unguided hill climb: one random child per step. Its log is one chain.
+\end{frame}
+
+%==============================================================
+\section{Design 1: sampled pairwise}
+
+\begin{frame}{Design 1: how training worked}
+  \begin{center}
+  \begin{tikzpicture}[scale=0.95, every node/.style={font=\small}]
+    \node[par] (p) at (0,2.2) {$G_7$};
+    \node[font=\footnotesize, anchor=west] at (0.5,2.2) {1200 logged children};
+    \node[acc] (a) at (-1.5,0.4) {acc};
+    \node[node] (s1) at (-0.5,0.4) {};
+    \node[node] (s2) at (0.5,0.4) {};
+    \node[node] (s3) at (1.5,0.4) {};
+    \node[font=\footnotesize] at (0.5,-0.2) {sample of 64, \textbf{always incl.\ accepted}};
+    \draw[arr] (p) -- (-1.5,0.9);
+    \draw[thinarr] (p) -- (0.5,0.9);
+    \node[draw, rounded corners, fill=yellow!20, text width=6.2cm, align=center, font=\small] (loss) at (0.5,-1.5)
+      {pairwise loss: for every pair $(i,j)$ with gain$_i>$gain$_j$, push $s_i$ above $s_j$};
+    \draw[arr] (0.5,-0.5) -- (loss);
+  \end{tikzpicture}
+  \end{center}
+  \begin{itemize}
+    \item 64 children drawn per parent, with the accepted child always included.
+    \item Large families (up to 1.5 million children) counted like one-child sets.
+  \end{itemize}
+\end{frame}
+
+\begin{frame}{Design 1: result and why it failed}
+  \centering
+  \begin{tabular}{lcc}
+    \toprule
+    & Model top pick & Random pick \\
+    \midrule
+    Validation, n = 32 & 0.05 & 0.084 \\
+    \bottomrule
+  \end{tabular}
+  \vspace{0.4cm}
+  \begin{itemize}
+    \item The model was \textbf{below random} on every size, every epoch.
+    \item The random rate was inflated: with the accepted child forced in,
+          a random pick of 64 hits it with chance about $1/64$.
+    \item Sampling under-weighted large families, where the search spends its budget.
+    \item A one-line rule ($|w_{\text{new}}|$ small) beat random on large families, so the signal existed.
+  \end{itemize}
+\end{frame}
+
+%==============================================================
+\section{Design 2: full set, best child}
+
+\begin{frame}{Design 2: how training worked}
+  \begin{center}
+  \begin{tikzpicture}[scale=0.95, every node/.style={font=\small}]
+    \node[par] (p) at (0,2.2) {$G_7$};
+    \node[font=\footnotesize, anchor=west] at (0.5,2.2) {all 1200 children, no sampling};
+    \foreach \x in {-1.8,-1.2,...,1.8} {
+      \node[node] at (\x,0.7) {};
+    }
+    \node[acc] at (0.6,0.7) {};
+    \node[font=\footnotesize] at (0.6,1.1) {best};
+    \draw[thinarr] (p) -- (0,0.9);
+    \node[draw, rounded corners, fill=yellow!20, text width=6.6cm, align=center] (loss) at (0,-0.6)
+      {softmax over the whole set; target = \textbf{best child} (highest valid gain)};
+    \draw[arr] (0,0.2) -- (loss);
+  \end{tikzpicture}
+  \end{center}
+  \begin{itemize}
+    \item Every logged child is scored. No sampling, no forced child.
+    \item Target: the valid child with the highest gain. Invalid children are never the target.
+    \item In practice the best child is the accepted child for every parent that has one.
+  \end{itemize}
+\end{frame}
+
+\begin{frame}{Design 2: proxy results (better than random)}
+  \centering
+  \begin{tabular}{lccc}
+    \toprule
+    & n = 32 (val) & n = 64 & n = 128 \\
+    \midrule
+    Top pick (GNN, seed 0) & 0.117 & 0.133 & 0.148 \\
+    Random & 0.078 & 0.092 & 0.109 \\
+    Ratio & 1.50 & 1.44 & 1.36 \\
+    \midrule
+    Top pick (GNN, seed 1) & 0.121 & 0.132 & 0.149 \\
+    Ratio & 1.55 & 1.43 & 1.37 \\
+    \bottomrule
+  \end{tabular}
+  \vspace{0.4cm}
+  \begin{itemize}
+    \item Two seeds agree; the ratio falls slowly with size.
+    \item CNN and RNN (one seed) reached about 1.55 to 1.57 at n = 128.
+  \end{itemize}
+\end{frame}
+
+\begin{frame}{Design 2: hill comparison (did not do well)}
+  \centering
+  \begin{tabular}{lcc}
+    \toprule
+    n = 64, $m$ = 128, $k$ = 16, seed 0 & Unguided & Guided \\
+    \midrule
+    Final score & 12{,}958 & 5{,}766 \\
+    Accepted children & 187 & 40 \\
+    Invalid children & -- & 3{,}192 \\
+    \bottomrule
+  \end{tabular}
+  \vspace{0.4cm}
+  \begin{itemize}
+    \item $d = -0.55$ on the one pair run. The guided search ended lower and stalled.
+    \item The model picks improving edits from random draws of the logged graphs,
+          but the graphs its own choices reach are different.
+    \item Only one pair: a warning, not a result.
+  \end{itemize}
+\end{frame}
+
+%==============================================================
+\section{Design 3: accepted-child softmax (current)}
+
+\begin{frame}{Design 3: how training works}
+  \begin{center}
+  \begin{tikzpicture}[scale=0.95, every node/.style={font=\small}]
+    \node[par] (p) at (0,2.4) {$G_7$};
+    \node[font=\footnotesize, anchor=west] at (0.5,2.4) {all children, no sampling};
+    \foreach \x in {-1.8,-1.2,...,1.8} {
+      \node[rej] at (\x,0.9) {};
+    }
+    \node[acc] at (0.6,0.9) {acc};
+    \draw[thinarr] (p) -- (0,1.2);
+    \node[draw, rounded corners, fill=yellow!20, text width=7.2cm, align=center] (loss) at (0,-0.4)
+      {softmax over the whole set;\\ target = \textbf{accepted child}};
+    \draw[arr] (0,0.4) -- (loss);
+    \node[font=\footnotesize, text width=6.6cm, align=center] at (0,-1.4)
+      {a parent with no accepted child (last in its chain) is skipped};
+  \end{tikzpicture}
+  \end{center}
+  \begin{itemize}
+    \item Same full-set softmax as design 2, with the accepted child as the target.
+    \item The two targets coincide for every parent that has an accepted child.
+          The only difference is that last parents are skipped.
+  \end{itemize}
+\end{frame}
+
+\begin{frame}{Design 3: proxy results and first hill comparison}
+  \centering
+  \begin{columns}[T]
+    \begin{column}{0.48\textwidth}
+      \centering
+      \small Proxy (GNN, seed 0)\\[0.2cm]
+      \begin{tabular}{lcc}
+        \toprule
+        & n = 32 (val) & n = 64 \\
+        \midrule
+        Top pick & 0.120 & 0.132 \\
+        Random & 0.078 & 0.092 \\
+        Ratio & 1.54 & 1.43 \\
+        \bottomrule
+      \end{tabular}
+    \end{column}
+    \begin{column}{0.48\textwidth}
+      \centering
+      \small Hill, n = 64, $m$ = 128, $k$ = 16, seed 0\\[0.2cm]
+      \begin{tabular}{lcc}
+        \toprule
+        & Unguided & Guided \\
+        \midrule
+        Final score & 12{,}958 & 3{,}052 \\
+        $d$ & \multicolumn{2}{c}{$-0.76$} \\
+        \bottomrule
+      \end{tabular}
+    \end{column}
+  \end{columns}
+  \vspace{0.3cm}
+  \small One pair only. Design 2 on the same pair gave $d = -0.55$ (5{,}766).
+\end{frame}
+
+\begin{frame}{Design 3: the target looks one step ahead}
+  \begin{center}
+  \begin{tikzpicture}[scale=0.95, every node/.style={font=\small}]
+    \node[par] (g) at (0,0) {$G$};
+    \node[acc] (a) at (2.4,0.9) {acc};
+    \node[node] (b) at (2.4,-0.9) {best};
+    \draw[arr] (g) -- node[above, sloped, font=\footnotesize]{accepted} (a);
+    \draw[thinarr] (g) -- node[below, sloped, font=\footnotesize]{other} (b);
+    \node[font=\footnotesize, anchor=west] at (3.3,0.9) {next step gain $+$small};
+    \node[font=\footnotesize, anchor=west] at (3.3,-0.9) {may block later gains};
+  \end{tikzpicture}
+  \end{center}
+  \small
+  \begin{itemize}
+    \item The target is the next accepted edit from a \textbf{random} policy.
+    \item The primary question is the score after 100{,}000 valid children.
+    \item A one-step improver is not always the edit that leads to the highest final score.
+    \item Imitating the accepted edit learns ``which random edit improved this graph'', not ``which edit keeps the search climbing''.
+    \item Every label is conditioned on random draws; the model never sees the consequences of its own choices.
+    \item Accepted or best child is a baseline. A value target (score a fixed number of steps later) fits the question.
+  \end{itemize}
+\end{frame}
+
+\begin{frame}{Summary (partial results)}
+  \centering
+  \small
+  \begin{tabular}{lccc}
+    \toprule
+    & Design 1 & Design 2 & Design 3 \\
+    & sampled pairwise & full set, best & full set, accepted \\
+    \midrule
+    Proxy top pick (n = 32) & 0.05 & 0.117 & 0.120 \\
+    Random (n = 32) & 0.084 & 0.078 & 0.078 \\
+    Hill comparison (d) & not run & $-0.55$ (1 pair) & $-0.76$ (1 pair) \\
+    \bottomrule
+  \end{tabular}
+\end{frame}
+
+%==============================================================
+\begin{frame}{The probable flaw, and two fixes without RL}
+  \small
+  \textbf{Flaw 1: training on the wrong states.} Labels come from the random
+  search's graphs, but the guided search reaches others.
+  \begin{itemize}
+    \item Fix: iterated imitation. Run the guided search, score all 64 drawn edits at each visited state, train on the best, and repeat.
+  \end{itemize}
+
+  \vspace{0.2cm}
+  \textbf{Flaw 2: one-step labels.} The target ignores later consequences.
+  \begin{itemize}
+    \item Fix: label each edit by the score reached after $k$ steps. This is value estimation, close to RL, so it must be stated as such.
+  \end{itemize}
+
+  \vspace{0.2cm}
+  \textbf{Order.} Try flaw 1 first. Move to flaw 2 only if the guided search still stalls.
+\end{frame}
+
+%==============================================================
+\begin{frame}{A reinforcement learning design, and what it would need}
+  \begin{center}
+  \begin{tikzpicture}[scale=0.85, every node/.style={font=\footnotesize}]
+    \node[draw, rounded corners, fill=blue!12, align=center, minimum width=3.0cm, minimum height=1cm] (pol) at (0,0) {policy\\(pick 1 of 64)};
+    \node[draw, rounded corners, fill=yellow!20, align=center, minimum width=3.0cm, minimum height=1cm] (roll) at (4.6,0) {guided rollouts\\(own states, $k$ steps)};
+    \node[draw, rounded corners, fill=green!12, align=center, minimum width=3.0cm, minimum height=1cm] (val) at (9.2,0) {value: score\\after $k$ steps};
+    \draw[arr] (pol) -- (roll);
+    \draw[arr] (roll) -- (val);
+    \draw[arr] (val.south) .. controls +(0,-1.6) and +(0,-1.6) .. (pol.south);
+    \node[font=\footnotesize, fill=white] at (4.6,-1.6) {update policy};
+  \end{tikzpicture}
+  \end{center}
+  \small
+  \begin{itemize}
+    \item Start from the accepted-child model; it is already better than random on the proxy.
+    \item Each guided rollout is a real search, scored by BFD. Budget is counted in scorings.
+    \item Reward: relative gain over $k$ steps, so the policy learns what keeps the search climbing.
+  \end{itemize}
+
+  \vspace{0.2cm}
+  \textbf{Improvement is conditional, not assumed.} It holds only if:
+  \begin{enumerate}
+    \item rewards are not zero for most states (stalls leave little signal);
+    \item the value estimate generalises across states;
+    \item the scorings per label ($k$ per step) fit the budget.
+  \end{enumerate}
+\end{frame}
+
+\end{document}

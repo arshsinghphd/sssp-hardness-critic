@@ -1,7 +1,7 @@
 """Compare guided and unguided searches, one matched pair at a time.
 
 Usage (from the project root, after the guided runs):
-    python code/compare_pairs.py
+    python code/compare_pairs.py --prefix guided_gnn
 
 For each n = 64 start and seed, reads the unguided run (runs/run_...) and the
 guided run (runs/guided_...), both from final.json, and computes
@@ -13,6 +13,7 @@ the median d, how many pairs the guided search won, and a Wilcoxon signed-rank
 p-value if scipy is installed.
 """
 
+import argparse
 import json
 import os
 import statistics
@@ -43,11 +44,16 @@ def final_score(prefix, m, k, seed):
 
 def main():
     """Print the per-pair table and the summary statistics."""
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--seeds", type=int, nargs="+", default=list(SEEDS))
+    parser.add_argument("--prefix", default="guided",
+                        help="guided folder prefix, such as guided_gnn")
+    args = parser.parse_args()
     rows = []
     for m, k in STARTS:
-        for seed in SEEDS:
+        for seed in args.seeds:
             unguided = final_score("run", m, k, seed)
-            guided = final_score("guided", m, k, seed)
+            guided = final_score(args.prefix, m, k, seed)
             if unguided is None or guided is None:
                 print(f"m={m} k={k} seed={seed}: missing run")
                 continue

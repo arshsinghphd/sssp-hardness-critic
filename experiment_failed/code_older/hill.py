@@ -413,7 +413,9 @@ def main(argv):
         model = EdgeRanker(args.reader)
         model.load_state_dict(torch.load(args.model))
         folder = guided_climb(args.n, args.m, args.k, args.seed,
-                              args.budget, model, candidates=args.candidates)
+                              args.budget, model,
+                              prefix=f"guided_{args.reader}",
+                              candidates=args.candidates)
     print(f"Saved {folder}")
 
 
