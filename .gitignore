@@ -12,6 +12,7 @@ __pycache__/
 
 # Large generated outputs (scored graphs, logs)
 runs/
+**runs/
 
 # Utility files
 time_it*
