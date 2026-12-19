@@ -21,4 +21,4 @@ time_it*
 *.pdf
 
 # presentations
-presentation/*
+*/presentation/*
