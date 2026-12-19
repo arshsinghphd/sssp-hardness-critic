@@ -153,3 +153,62 @@ def write_timing(rows, path):
         # Sorted by (n, m, k, seed) as numbers, so the file reads in order.
         for key in sorted(table, key=lambda t: tuple(int(x) for x in t)):
             writer.writerow(table[key])
+
+
+def run_pilot(sets=SETS, budget=BUDGET, prefix=PREFIX):
+    """Run every search of the chosen sets, then write the log and timing.
+
+    Args:
+        sets: The set names to run.
+        budget: The number of valid children per run.
+        prefix: The folder prefix (use another, such as "calib", for
+            trial runs so they never mix with real data).
+    """
+    os.makedirs("runs", exist_ok=True)
+    logging.basicConfig(
+        filename=LOG_PATH, level=logging.INFO,
+        format="%(asctime)s %(levelname)s %(message)s",
+    )
+    all_jobs = [(*job, prefix) for job in jobs(sets, budget)]
+    logging.info("pilot start: sets=%s budget=%d prefix=%s workers=%d "
+                 "searches=%d", ",".join(sets), budget, prefix, WORKERS,
+                 len(all_jobs))
+    began = time.perf_counter()
+    rows = []
+    with multiprocessing.Pool(WORKERS) as pool:
+        # Results arrive as each search finishes, so the log shows progress.
+        for row in pool.imap_unordered(timed_search, all_jobs):
+            rows.append(row)
+            set_name, n, m, k, seed, _, seconds, error, status = row
+            label = f"{set_name} n={n} m={m} k={k} seed={seed}"
+            if status == "skipped":
+                logging.info("search %s skipped: already finished", label)
+            elif status == "error":
+                logging.error("search %s failed:\n%s", label, error)
+            else:
+                logging.info("search %s finished in %.1f s", label, seconds)
+    # Trial runs get their own timing file, so real timings stay clean.
+    timing_path = (TIMING_PATH if prefix == PREFIX
+                   else f"runs/{prefix}_timing.csv")
+    write_timing(rows, timing_path)
+    total = time.perf_counter() - began
+    failed = sum(1 for row in rows if row[-1] == "error")
+    logging.info("pilot finished in %.1f s, %d failed", total, failed)
+    print(f"Pilot finished in {total:.1f} s, {failed} failed. "
+          f"Log: {LOG_PATH}  Timing: {timing_path}")
+
+
+def main():
+    """Parse the arguments and run the pilot."""
+    parser = argparse.ArgumentParser(description=__doc__)
+    # No default here: argparse would check a list default against the
+    # choices and reject it. An empty list means every set.
+    parser.add_argument("sets", nargs="*", choices=SETS)
+    parser.add_argument("--budget", type=int, default=BUDGET)
+    parser.add_argument("--prefix", default=PREFIX)
+    args = parser.parse_args()
+    run_pilot(tuple(args.sets) or SETS, args.budget, args.prefix)
+
+
+if __name__ == "__main__":
+    main()
