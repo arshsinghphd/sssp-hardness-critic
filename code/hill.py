@@ -10,9 +10,19 @@ valid children scored. Invalid children are logged but do not count. If
 REDRAW_CAP invalid children come in a row, the run ends early and is
 recorded as hitting the cap.
 
-Patience (training runs only). With patience P, the run is checked after
-every P valid children: if that block of P accepted no child, the run
-stops there; otherwise it goes on. The budget is then a hard maximum.
+Patience (training runs only), growing with the run. The run is checked
+after every P valid children (P is the block). At a check, with v valid
+children so far and the last accepted child at valid count a (0 if none
+yet), the run stops if
+
+    v - a >= max(P, F * v)
+
+that is, if nothing has been accepted for at least one block and for at
+least the fraction F of the run so far. With P = 10,000 and F = 0.5, a
+run that stalls early stops soon (no improvement since 10,000 -> stops at
+20,000), while a run still improving late waits longer (last improvement
+at 100,000 -> it may go on to 200,000), matching gaps between
+improvements that grow as a run goes on. The budget is a hard maximum.
 Validation and test runs use no patience: both searches in a test pair
 spend exactly the same fixed budget. A run with patience repeats the
 same children as a fixed-budget run with the same seed, up to the point
@@ -29,7 +39,8 @@ The guided search and the random-subset control will be added here
 later; they need trained models.
 
 Usage (from the project root, under caffeinate):
-    caffeinate -is python code/hill.py N M K SEED BUDGET [--patience P]
+    caffeinate -is python code/hill.py N M K SEED BUDGET \
+        [--patience P --fraction F]
 
 Files written to runs/<prefix>_n<N>_m<M>_k<K>_seed<SEED>/:
 
@@ -156,7 +167,24 @@ def _open_outputs(folder):
     return children_file, improvements_file, children, improvements
 
 
-def hill_climb(n, m, k, seed, budget, prefix="run", patience=None):
+def should_stop(valid, last_accept, patience, fraction):
+    """Return True if a run with patience should stop at this check.
+
+    Args:
+        valid: Valid children scored so far (a multiple of patience).
+        last_accept: The valid count when the last child was accepted,
+            or 0 if none has been.
+        patience: The block size P.
+        fraction: The fraction F.
+
+    Returns:
+        True if valid - last_accept >= max(patience, fraction * valid).
+    """
+    return valid - last_accept >= max(patience, fraction * valid)
+
+
+def hill_climb(n, m, k, seed, budget, prefix="run", patience=None,
+               fraction=0.5):
     """Run the unguided search until it stops by budget, patience or cap.
 
     Args:
@@ -168,9 +196,10 @@ def hill_climb(n, m, k, seed, budget, prefix="run", patience=None):
         budget: The number of valid children to score; with patience,
             the most the run may score.
         prefix: The folder prefix for the output files.
-        patience: None for a fixed budget; otherwise the block size P,
-            and the run stops after a block of P valid children with no
-            accepted child.
+        patience: None for a fixed budget; otherwise the block size P:
+            the run is checked every P valid children (see should_stop).
+        fraction: F, the share of the run so far that must pass with no
+            accepted child before a patience run stops.
 
     Returns:
         The folder that holds the output files.
@@ -184,21 +213,22 @@ def hill_climb(n, m, k, seed, budget, prefix="run", patience=None):
     attempts = valid = invalid = accepted = in_a_row = 0
     hit_cap = False
     stopped_by = "budget"
-    checked_at = accepted_at_check = 0   # the last patience check
+    checked_at = 0        # the valid count of the last patience check
+    last_accept = 0       # the valid count when a child was last accepted
     began = time.perf_counter()
     cf, imf, children, improvements = _open_outputs(folder)
     try:
         while valid < budget:
             # Patience: at the end of each block of P valid children,
-            # stop if the block accepted nothing. checked_at makes sure
-            # each block is checked once, even if invalid tries follow.
+            # stop if nothing was accepted for long enough (should_stop).
+            # checked_at makes sure each block is checked once, even if
+            # invalid tries follow.
             if (patience and valid and valid % patience == 0
                     and valid != checked_at):
                 checked_at = valid
-                if accepted == accepted_at_check:
+                if should_stop(valid, last_accept, patience, fraction):
                     stopped_by = "patience"
                     break
-                accepted_at_check = accepted
             attempts += 1
             move = random_move(current, rng, k_now, target)
             child = apply_moves(current, [move])
@@ -227,6 +257,7 @@ def hill_climb(n, m, k, seed, budget, prefix="run", patience=None):
             if not is_better:
                 continue
             accepted += 1
+            last_accept = valid
             improvements.writerow([
                 valid, attempts, move.kind,
                 json.dumps([list(mv) for mv in moves]), child_k,
@@ -242,7 +273,9 @@ def hill_climb(n, m, k, seed, budget, prefix="run", patience=None):
         imf.close()
     summary = {
         "n": n, "start_m": m, "start_k": k, "seed": seed,
-        "budget": budget, "patience": patience, "stopped_by": stopped_by,
+        "budget": budget, "patience": patience,
+        "fraction": fraction if patience else None,
+        "stopped_by": stopped_by,
         "valid": valid, "invalid": invalid,
         "attempts": attempts, "improvements": accepted,
         "hit_cap": hit_cap,
@@ -273,9 +306,11 @@ def main(argv):
     parser.add_argument("budget", type=int)
     parser.add_argument("--prefix", default="run")
     parser.add_argument("--patience", type=int, default=None)
+    parser.add_argument("--fraction", type=float, default=0.5)
     args = parser.parse_args(argv)
     folder = hill_climb(args.n, args.m, args.k, args.seed, args.budget,
-                        prefix=args.prefix, patience=args.patience)
+                        prefix=args.prefix, patience=args.patience,
+                        fraction=args.fraction)
     print(f"Saved {folder}")
 
 

@@ -266,13 +266,28 @@ not as a result in its own right.
 
 ### Budget and validity, for all searches
 
-- **Budget:** 200,000 valid children per run, for every run (training
-  data, validation, testing). Wall-clock time is recorded, not equalised.
-  Chosen after a calibration on the Mac (the 42 validation runs at
-  5,000): scaled up, the 145 training runs take about 25 to 75 minutes
-  with 4 workers, inside the 2–3 hour limit per batch. Raised from
-  50,000 so the best graphs move further from their start graphs; bins
-  that stall early gain little from the extra budget.
+- **Budget, validation and test:** 200,000 valid children per run, fixed,
+  for both searches in every pair, so the comparison spends exactly the
+  same. Wall-clock time is recorded, not equalised. Chosen after a
+  calibration on the Mac (the 42 validation runs at 5,000, then at
+  200,000: 910 s for all 42 with 4 workers).
+- **Budget, training: patience that grows with the run.** Training runs
+  only make targets, so they need not share a budget. A run is checked
+  every 10,000 valid children; with v valid children so far and the last
+  accepted child at a, it stops if v − a ≥ max(10,000, 0.5 v): nothing
+  accepted for at least one block and for at least half the run so far.
+  Hard maximum 2,000,000. A run that stalls early stops soon (no gain
+  since 10,000 → stops at 20,000); one still improving late waits longer
+  (last gain at 100,000 → may go on to 200,000). History: at a fixed
+  200,000, m = 50 runs made their last improvement after a median of 5%
+  of the budget, while m = 195 and 380 runs improved again as late as
+  83% to 100%. A first try with a fixed block (stop after any 10,000
+  with no gain) stopped every run by 200,000 and gave the dense bins
+  slightly worse targets than the fixed budget (for example m = 380,
+  k = 40: gain 5.26 against 5.50), because late in a run the gaps
+  between improvements grow longer than 10,000. A patience run repeats
+  the same children as a fixed-budget run with the same seed, up to
+  where it stops.
 - **Negative cycles:** a child with a negative cycle is invalid, its score
   is never used, and it is not counted toward the budget. By Dinitz and
   Itzhak (2017), Fact 3.1(3), BFD on a reachable negative cycle runs its

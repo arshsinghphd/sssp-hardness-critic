@@ -24,12 +24,18 @@ Checks:
   all seven counts. The counts, the final graph's score and k, the
   redraw cap, the start graph and the best graph with k = target must
   all match final.json.
+- stopping rule: a fixed-budget run must spend its whole budget (unless
+  it hit the redraw cap); a run with patience must stop at the first
+  check where hill.should_stop is true, or at its maximum budget, and
+  final.json must record why it stopped.
 - saved features: the slack of every edge in the start and best graphs
   is never negative.
 - seeds: the training, validation and test seeds never overlap.
 
-Reported, not checked: runs that made no improvement in their last
-tenth of the budget (stalled), and runs that hit the redraw cap.
+Reported, not checked: for fixed-budget runs, those that made no
+improvement in their last tenth of the budget (stalled); for runs with
+patience, how many stopped by patience and how many reached their
+maximum; and runs that hit the redraw cap.
 """
 
 import argparse
@@ -39,7 +45,7 @@ import json
 import os
 import sys
 
-from hill import REDRAW_CAP, search_folder, start_graph
+from hill import REDRAW_CAP, search_folder, should_stop, start_graph
 from log_format import WORK_KEYS, Child
 from pilot import BINS, PREFIX, SETS, TIMING_PATH, jobs, seeds_for
 from search import (
@@ -277,6 +283,8 @@ def check_run(job, prefix):
     if next_improvement != len(improvements):
         problems.append(f"{where}: improvements rows not all matched")
     hit_cap = in_a_row >= REDRAW_CAP
+    problems.extend(_check_stopping(where, final, valid, hit_cap,
+                                    [int(r["valid"]) for r in improvements]))
     expected = {
         "attempts": len(rows), "valid": valid, "invalid": invalid,
         "improvements": accepted_count(rows), "final_score": score,
@@ -287,14 +295,63 @@ def check_run(job, prefix):
         if final.get(key) != value:
             problems.append(f"{where}: final.json {key} = {final.get(key)}, "
                             f"replay gives {value}")
-    if not hit_cap and valid != budget:
-        problems.append(f"{where}: {valid} valid children, budget {budget}")
     if [tuple(e) for e in final["start_edges"]] != start:
         problems.append(f"{where}: stored start graph differs")
     if [tuple(e) for e in final["best_edges"]] != best_edges:
         problems.append(f"{where}: stored best graph differs from replay")
     if count_negative(best_edges) != target:
         problems.append(f"{where}: best graph's k is not the target")
+    return problems
+
+
+def _check_stopping(where, final, valid, hit_cap, accepted_at):
+    """Check that a run stopped exactly when its rule says it should.
+
+    Args:
+        where: A label for messages.
+        final: The run's final.json, as a dict.
+        valid: The number of valid children found by the replay.
+        hit_cap: True if the replay ended with REDRAW_CAP invalid in a row.
+        accepted_at: For each accepted child, the valid count when it
+            was accepted (the "valid" column of improvements.csv).
+
+    Returns:
+        A list of problem messages, empty if none.
+    """
+    budget, patience = final["budget"], final.get("patience")
+    if hit_cap:
+        expected = "cap"
+    elif valid == budget:
+        expected = "budget"
+    else:
+        expected = "patience"
+    problems = []
+    if final.get("stopped_by") != expected:
+        problems.append(f"{where}: stopped_by is {final.get('stopped_by')},"
+                        f" replay says {expected}")
+    if expected == "cap":
+        return problems
+    if patience is None:
+        if valid != budget:
+            problems.append(f"{where}: {valid} valid children, budget "
+                            f"{budget}")
+        return problems
+    # With patience: replay every check. Before the stop, should_stop
+    # must be false at every check; at a patience stop, true.
+    fraction = final.get("fraction")
+    if expected == "patience" and valid % patience != 0:
+        problems.append(f"{where}: stopped by patience at {valid}, not at "
+                        f"the end of a block")
+        return problems
+    last_check = valid if expected == "patience" else valid - 1
+    for check in range(patience, last_check + 1, patience):
+        last_accept = max((v for v in accepted_at if v <= check), default=0)
+        stop = should_stop(check, last_accept, patience, fraction)
+        if check < valid and stop:
+            problems.append(f"{where}: should have stopped at {check}")
+            break
+        if check == valid and expected == "patience" and not stop:
+            problems.append(f"{where}: stopped at {valid} too early")
     return problems
 
 
@@ -360,19 +417,33 @@ def report(run_jobs, prefix):
         prefix: The folder prefix.
     """
     stalled, capped = [], []
+    fixed = by_patience = at_maximum = 0
     for _, n, m, k, seed, budget in run_jobs:
         label = f"m={m} k={k} seed={seed}"
         with open(output_path(n, m, k, seed, prefix, "final.json")) as f:
-            if json.load(f)["hit_cap"]:
-                capped.append(label)
+            final = json.load(f)
+        if final["hit_cap"]:
+            capped.append(label)
+        if final.get("patience"):
+            # Patience runs stop when they stall, so count how they ended.
+            if final["stopped_by"] == "patience":
+                by_patience += 1
+            elif final["stopped_by"] == "budget":
+                at_maximum += 1
+            continue
+        fixed += 1
         with open(output_path(n, m, k, seed, prefix, "improvements.csv"),
                   newline="") as f:
             late = [r for r in csv.DictReader(f)
                     if int(r["valid"]) > 0.9 * budget]
         if not late:
             stalled.append(label)
-    print(f"stalled (no gain in last tenth): {len(stalled)} of "
-          f"{len(run_jobs)}")
+    if fixed:
+        print(f"fixed budget, stalled (no gain in last tenth): "
+              f"{len(stalled)} of {fixed}")
+    if by_patience or at_maximum:
+        print(f"with patience: {by_patience} stopped by patience, "
+              f"{at_maximum} reached the maximum budget")
     print(f"hit the redraw cap: {len(capped)}"
           + (f" ({', '.join(capped[:MAX_PROBLEMS_SHOWN])})" if capped
              else ""))

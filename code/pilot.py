@@ -13,9 +13,11 @@ All runs are at n = 20, in the 14 bins of the experiment design:
     train   training seeds per bin, balanced by edge labels:
             38 seeds (0-37) for m = 50, 13 (0-12) for m = 100,
             5 (0-4) for m = 195, 2 (0-1) for m = 380; 145 runs.
-            Patience: blocks of 10,000 valid children, stopping after a
-            block with no accepted child, at most 2,000,000. Training
-            runs only make targets, so they need not share a budget.
+            Patience that grows with the run (hill.should_stop): checked
+            every 10,000 valid children, a run stops once nothing has
+            been accepted for at least 10,000 children and at least half
+            the run so far; at most 2,000,000. Training runs only make
+            targets, so they need not share a budget.
     valid   seeds 100, 101, 102 in every bin; 42 runs; a fixed budget
             of 200,000 valid children, no patience
     test    seeds 103, 104, 105 in every bin; 42 runs; a fixed budget
@@ -50,6 +52,7 @@ N = 20
 BUDGET = 200_000            # validation and test: fixed, no patience
 TRAIN_MAX_BUDGET = 2_000_000  # training: the hard maximum with patience
 TRAIN_PATIENCE = 10_000     # training: block size for patience
+TRAIN_FRACTION = 0.5        # training: share of the run with no gain
 WORKERS = 4
 PREFIX = "run"
 LOG_PATH = "runs/pilot.log"
@@ -157,8 +160,10 @@ def search_complete(n, m, k, seed, budget, patience, prefix):
         return False
     with open(path) as f:
         final = json.load(f)
+    fraction = TRAIN_FRACTION if patience else None
     return (final.get("budget") == budget
-            and final.get("patience") == patience)
+            and final.get("patience") == patience
+            and final.get("fraction") == fraction)
 
 
 def timed_search(job):
@@ -179,7 +184,8 @@ def timed_search(job):
         return set_name, n, m, k, seed, budget, 0.0, "", "skipped"
     began = time.perf_counter()
     try:
-        hill_climb(n, m, k, seed, budget, prefix=prefix, patience=patience)
+        hill_climb(n, m, k, seed, budget, prefix=prefix, patience=patience,
+                   fraction=TRAIN_FRACTION)
     except Exception:
         return (set_name, n, m, k, seed, budget,
                 time.perf_counter() - began, traceback.format_exc(), "error")

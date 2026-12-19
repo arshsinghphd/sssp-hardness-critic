@@ -30,8 +30,8 @@ Full design, with reasons and worked examples: `experiment_design.md`.
   the same number of edge labels; validation seeds 100–102 and test seeds
   103–105 in every bin.
 - **Search.** A hill climb: 200,000 valid children per validation and
-  test run; training runs continue in blocks of 10,000 while they still
-  improve (at most 2,000,000). Each step
+  test run; training runs go on while they still improve, stopping once
+  nothing has improved for half the run so far (at most 2,000,000). Each step
   picks an edge, then a weight increase, a weight decrease or a sign flip
   (w → −w). k may drift at most 1 from its start. A child with a negative
   cycle is invalid and not counted. A run's result is the best graph seen
