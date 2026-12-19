@@ -1,0 +1,58 @@
+"""Moves and scoring for the hill-climbing searches.
+
+A move changes one edge of the current graph. The edge is drawn first,
+uniformly from the m edges, and then one mutation is chosen, with equal
+probability, among those that apply to it:
+
+    increase   the weight goes up, keeping its sign
+    decrease   the weight goes down, keeping its sign
+    flip       w becomes -w: a positive edge turns negative, or a
+               negative edge turns positive (the size is kept)
+
+Weights are never 0. Negative weights lie in [W_LOW, -1] and positive
+weights in [W_POS_LOW, W_HIGH], so a flip always stays in range.
+
+The k counter (drift cap D = 1). k, the number of negative edges, may be
+at most 1 away from its starting value, the target:
+
+    current k        flip to negative    flip to positive
+    target - 1       allowed             not allowed
+    target           allowed             allowed
+    target + 1       not allowed         allowed
+
+If the chosen mutation is impossible (an increase at the top of the
+range, or a decrease at the bottom), another is chosen from the options
+left for the same edge. At least one of increase and decrease is always
+possible, since each range holds 1,000 values.
+
+No edge is added or removed, so m and the arrows never change, and every
+vertex stays reachable from vertex 0. A child can be invalid only through
+a negative cycle, which BFD detects.
+
+Functions:
+    count_negative          the number of negative edges
+    move_options            the mutations allowed for one edge
+    random_move             draw one move, following the rules above
+    apply_moves             apply a list of moves to a graph
+    reachable_from_source   check that every vertex is reachable from 0
+    measure_graph           run BFD; return score, cycle flag, raw counts
+    score_graph             run BFD; return score and cycle flag
+
+The searches themselves are in hill.py.
+"""
+
+from dataclasses import dataclass
+
+from bfd import bfd
+from graphs import to_adj
+from metrics import ram_cost
+
+W_LOW = -1000      # lowest negative weight
+W_HIGH = 1000      # highest positive weight
+W_POS_LOW = 1      # lowest positive weight; weight 0 is not allowed
+DRIFT_CAP = 1      # D: k may be at most this far from the target
+
+# Names of the three mutations. Strings, so they read clearly in logs.
+INCREASE = "increase"
+DECREASE = "decrease"
+FLIP = "flip"
