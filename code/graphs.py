@@ -148,7 +148,9 @@ def random_graph(n, m, k, *, seed=None):
 
 
 def _random_cycle(n, rng):
-    """Return the n pairs of a random Hamiltonian cycle (one cycle through every vertex).
+    """Return the n pairs of a random Hamiltonian cycle.
+
+    A Hamiltonian cycle is one cycle through every vertex.
 
     Vertex 0 comes first, the others follow in random order, and the
     last one links back to 0. Every vertex is reachable from 0.
@@ -163,4 +165,67 @@ def _random_cycle(n, rng):
 
 
 def _choose_negative(n, m, k, p, backbone, rng):
-    """Choose k uphill pairs to
+    """Choose k uphill pairs to be negative, or return None.
+
+    Uphill backbone edges are used first, since making one negative
+    adds no edge. If there are at least k of them, k are chosen at
+    random. Otherwise all of them are used, and the rest are chosen at
+    random from uphill pairs outside the backbone; each of those adds
+    an edge, so at most m - n can be new. Returns None if there is not
+    enough room or not enough uphill pairs.
+
+    Note that negatives therefore land on backbone edges whenever the
+    backbone has enough uphill edges.
+    """
+    inside = sorted(pair for pair in backbone if p[pair[1]] > p[pair[0]])
+    outside = [(u, v) for u, v in permutations(range(n), 2)
+               if p[v] > p[u] and (u, v) not in backbone]
+
+    # Enough uphill backbone edges: take k of them, no new edges needed.
+    if len(inside) >= k:
+        return set(rng.sample(inside, k))
+
+    # Otherwise use every uphill backbone edge, and add the rest as new
+    # edges. Each new edge must fit within m, and outside must have
+    # enough pairs.
+    need = k - len(inside)
+    room = m - n
+    if need > min(room, len(outside)):
+        return None  # there are not enough uphill vertices to find
+                     # k negative edges. Redo the assignment of p
+    return set(inside).union(rng.sample(outside, need))
+
+
+def _fill_pairs(n, m, pairs, rng):
+    """Add random pairs until there are exactly m. Updates pairs."""
+    candidates = list(permutations(range(n), 2))
+    rng.shuffle(candidates)
+    for pair in candidates:
+        if len(pairs) == m:
+            break
+        pairs.add(pair)
+
+
+def _assign_weights(pairs, negative, p, rng):
+    """Return sorted (u, v, w) triples with weights w >= p(u) - p(v).
+
+    Negative pairs (uphill, gap g = p(v) - p(u) >= 1) get w in
+    [max(W_MIN, -g), -1]. Other uphill pairs get w in
+    [W_POS_MIN, W_MAX], so no weight is 0.
+    Downhill pairs (g <= 0) get w in [-g, max(W_MAX, -g)], since
+    w >= 0 alone would let them close a negative cycle.
+    """
+    edges = []
+    for u, v in sorted(pairs):
+        g = p[v] - p[u]
+        if (u, v) in negative:
+            w = rng.randint(max(W_MIN, -g), -1)
+        elif g > 0:     # uphill, positive weight required
+            w = rng.randint(W_POS_MIN, W_MAX)   # 0 is not allowed
+        else:   # downhill, positive weight required,
+                # large enough that negative cycle is not formed with
+                # the reverse edge. Potentials are distinct, so g < 0
+                # and -g >= 1: this weight is never 0 either.
+            w = rng.randint(-g, max(W_MAX, -g))
+        edges.append((u, v, w))
+    return edges
