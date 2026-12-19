@@ -33,11 +33,9 @@ and the best graph, stored in final.json. This file is for checking
 (check_pilot.py replays every row), analysis, and later work.
 """
 
-import json                       # new: the moves column is JSON
+import json
 from dataclasses import dataclass
 
-# The seven BFD counts, in the order bfd.py names them. Moved here from
-# hill.py, since both the log and the search use them.
 WORK_KEYS = [
     "rounds", "scans", "relaxations", "updates",
     "heapified", "pops", "pushes",
@@ -48,8 +46,8 @@ CHILDREN_COLUMNS = [
     "invalid", "score", "accepted", *WORK_KEYS,
 ]
 
-KINDS = ("increase", "decrease", "flip", "subset")   # allowed in "kind"
-INVALID_REASONS = ("", "cycle", "k")                 # allowed in "invalid"
+KINDS = ("increase", "decrease", "flip", "subset")
+INVALID_REASONS = ("", "cycle", "k")
 
 
 @dataclass(frozen=True)
@@ -72,7 +70,7 @@ class Child:
     child: int
     parent: int
     kind: str
-    moves: tuple        # a tuple (not a list) so the record stays frozen
+    moves: tuple
     k: int
     invalid: str
     score: int | None
@@ -94,14 +92,13 @@ class Child:
             raise ValueError(
                 f"child {self.child}: unknown invalid reason {self.invalid}"
             )
-        if not self.moves:                       # a child changes something
+        if not self.moves:
             raise ValueError(f"child {self.child}: no moves")
         if self.kind != "subset" and len(self.moves) != 1:
             raise ValueError(
                 f"child {self.child}: kind {self.kind} needs one move"
             )
         if self.invalid:
-            # An invalid child is never scored and never accepted.
             if self.score is not None or self.work is not None:
                 raise ValueError(
                     f"child {self.child} is invalid but has a score"
@@ -109,59 +106,55 @@ class Child:
             if self.accepted:
                 raise ValueError(f"child {self.child} is invalid but accepted")
         elif self.score is None or self.work is None:
-            # A valid child always has its score and all seven counts.
             raise ValueError(f"child {self.child} is valid but has no score")
 
-        def to_row(self):
+    def to_row(self):
         """Return this child as a list of values in column order.
 
         Returns:
             A list ready for csv.writer.writerow.
         """
-            # Invalid children have no counts: seven empty cells.
-            counts = (["" for _ in WORK_KEYS] if self.work is None
-                      else [self.work[key] for key in WORK_KEYS])
-            return [
-                self.child,
-                self.parent,
-                self.kind,
-                json.dumps([list(move) for move in self.moves]),   # tuples -> JSON
-                self.k,
-                self.invalid,
-                "" if self.score is None else self.score,
-                int(self.accepted),                                # True -> 1
-                *counts,
-            ]
+        counts = (["" for _ in WORK_KEYS] if self.work is None
+                  else [self.work[key] for key in WORK_KEYS])
+        return [
+            self.child,
+            self.parent,
+            self.kind,
+            json.dumps([list(move) for move in self.moves]),
+            self.k,
+            self.invalid,
+            "" if self.score is None else self.score,
+            int(self.accepted),
+            *counts,
+        ]
 
-        @classmethod
-        def from_row(cls, row):
-            """Build a Child from one row read by csv.DictReader.
+    @classmethod
+    def from_row(cls, row):
+        """Build a Child from one row read by csv.DictReader.
 
-            Args:
-                row: A dict with the keys in CHILDREN_COLUMNS, as strings.
+        Args:
+            row: A dict with the keys in CHILDREN_COLUMNS, as strings.
 
-            Returns:
-                The Child for this row.
+        Returns:
+            The Child for this row.
 
-            Raises:
-                ValueError: If a value cannot be read, or the fields disagree
-                    (see __post_init__).
-            """
-            # JSON gives lists of numbers; turn them into tuples of ints.
-            moves = tuple(tuple(int(x) for x in move)
-                          for move in json.loads(row["moves"]))
-            work = None
-            if row["rounds"] != "":                  # empty means invalid child
-                work = {key: int(row[key]) for key in WORK_KEYS}
-            return cls(
-                child=int(row["child"]),
-                parent=int(row["parent"]),
-                kind=row["kind"],
-                moves=moves,
-                k=int(row["k"]),
-                invalid=row["invalid"],
-                score=None if row["score"] == "" else int(row["score"]),
-                accepted=bool(int(row["accepted"])),
-                work=work,
-            )
-
+        Raises:
+            ValueError: If a value cannot be read, or the fields disagree
+                (see __post_init__).
+        """
+        moves = tuple(tuple(int(x) for x in move)
+                      for move in json.loads(row["moves"]))
+        work = None
+        if row["rounds"] != "":
+            work = {key: int(row[key]) for key in WORK_KEYS}
+        return cls(
+            child=int(row["child"]),
+            parent=int(row["parent"]),
+            kind=row["kind"],
+            moves=moves,
+            k=int(row["k"]),
+            invalid=row["invalid"],
+            score=None if row["score"] == "" else int(row["score"]),
+            accepted=bool(int(row["accepted"])),
+            work=work,
+        )
