@@ -163,4 +163,63 @@ def hill_climb(n, m, k, seed, budget, prefix="run"):
     began = time.perf_counter()
     cf, imf, children, improvements = _open_outputs(folder)
 
-
+    try:
+        while valid < budget:
+            attempts += 1
+            move = random_move(current, rng, k_now, target)
+            child = apply_moves(current, [move])       # one move per child
+            child_k = k_now + move.dk                  # flips change k
+            moves = ((move.u, move.v, move.w_old, move.w_new),)
+            child_score, has_cycle, work = measure_graph(n, child)
+            if has_cycle:
+                # Invalid: logged, not counted toward the budget.
+                invalid += 1
+                in_a_row += 1
+                children.writerow(Child(
+                    attempts, accepted, move.kind, moves, child_k,
+                    "cycle", None, False, None,
+                ).to_row())
+                if in_a_row >= REDRAW_CAP:   # stuck: end the run here
+                    hit_cap = True
+                    break
+                continue
+            in_a_row = 0                     # a valid child resets the count
+            valid += 1
+            is_better = child_score > score  # strictly higher only
+            children.writerow(Child(
+                attempts, accepted, move.kind, moves, child_k,
+                "", child_score, is_better, work,
+            ).to_row())
+            if not is_better:
+                continue
+            accepted += 1
+            improvements.writerow([
+                valid, attempts, move.kind,
+                json.dumps([list(mv) for mv in moves]), child_k,
+                score, child_score, child_score - score,
+                round(time.perf_counter() - began, 3),
+                *[work[key] for key in WORK_KEYS],
+            ])
+            current, score, k_now = child, child_score, child_k
+            # The result: the best graph whose k equals the target.
+            if k_now == target and score > best_score:
+                best, best_score = current, score
+    finally:
+        cf.close()                    # closed even if the run fails
+        imf.close()
+    summary = {
+        "n": n, "start_m": m, "start_k": k, "seed": seed,
+        "budget": budget, "valid": valid, "invalid": invalid,
+        "attempts": attempts, "improvements": accepted,
+        "hit_cap": hit_cap,
+        "final_score": score, "final_k": k_now,   # the current graph
+        "best_score": best_score,                 # the run's result
+        "seconds": round(time.perf_counter() - began, 3),
+        "start_edges": [list(e) for e in start],
+        "best_edges": [list(e) for e in best],
+        "start_features": saved_features(n, start),   # saved, not used
+        "best_features": saved_features(n, best),
+    }
+    with open(f"{folder}/final.json", "w") as f:
+        json.dump(summary, f)
+    return folder
