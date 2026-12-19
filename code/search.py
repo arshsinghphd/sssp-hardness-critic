@@ -109,3 +109,32 @@ def _range_for(w):
     """
     return (W_LOW, -1) if w < 0 else (W_POS_LOW, W_HIGH)
 
+
+def move_options(w, k_current, k_target):
+    """Return the mutations allowed for an edge of weight w.
+
+    Increase and decrease are listed only if the weight has room to move
+    in that direction. The flip is listed only if the k counter allows
+    it: the flip must not take k more than DRIFT_CAP away from the target.
+
+    Args:
+        w: The edge's current weight, never 0.
+        k_current: The number of negative edges in the current graph.
+        k_target: The number of negative edges in the start graph.
+
+    Returns:
+        A list of mutation names, never empty.
+    """
+    low, high = _range_for(w)
+    options = []
+    if w < high:                       # room to go up
+        options.append(INCREASE)
+    if w > low:                        # room to go down
+        options.append(DECREASE)
+    # A flip of a positive edge adds a negative (+1); of a negative edge,
+    # removes one (-1). Allowed only if the new k stays within the cap.
+    k_after = k_current + (1 if w > 0 else -1)
+    if abs(k_after - k_target) <= DRIFT_CAP:
+        options.append(FLIP)
+    return options
+
