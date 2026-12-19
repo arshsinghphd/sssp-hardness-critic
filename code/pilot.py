@@ -28,3 +28,128 @@ Logs:
         of the run that made it; a new run replaces its old row.
 """
 
+import argparse
+import csv
+import json
+import logging
+import multiprocessing
+import os
+import time
+import traceback
+
+from hill import hill_climb, search_folder
+
+N = 20
+BUDGET = 50_000
+WORKERS = 4                  # at most four processes writing at once
+PREFIX = "run"
+LOG_PATH = "runs/pilot.log"
+TIMING_PATH = "runs/pilot_timing.csv"
+TIMING_COLUMNS = [
+    "set", "n", "m", "k", "seed", "budget", "workers", "seconds", "status",
+]
+
+# The 14 bins that random_graph can build at n = 20 (m, k).
+BINS = [
+    (50, 20), (50, 40),
+    (100, 20), (100, 40), (100, 80),
+    (195, 20), (195, 40), (195, 80), (195, 160),
+    (380, 20), (380, 40), (380, 80), (380, 160), (380, 190),
+]
+
+# Training seeds per bin, by m: about 3,800 edge labels per m row.
+TRAIN_SEEDS_PER_BIN = {50: 38, 100: 13, 195: 5, 380: 2}
+VALID_SEEDS = (100, 101, 102)
+TEST_SEEDS = (103, 104, 105)
+SETS = ("train", "valid", "test")
+
+
+def seeds_for(set_name, m):
+    """Return the seeds of one set for one bin.
+
+    Args:
+        set_name: "train", "valid" or "test".
+        m: The number of edges of the bin.
+
+    Returns:
+        A tuple of seeds.
+    """
+    if set_name == "train":
+        return tuple(range(TRAIN_SEEDS_PER_BIN[m]))   # e.g. 0-37 for m = 50
+    if set_name == "valid":
+        return VALID_SEEDS
+    return TEST_SEEDS
+
+
+def jobs(sets=SETS, budget=BUDGET):
+    """Return every search of the chosen sets as a job tuple.
+
+    Args:
+        sets: The set names to include.
+        budget: The number of valid children per run.
+
+    Returns:
+        A list of tuples (set_name, n, m, k, seed, budget).
+    """
+    return [(set_name, N, m, k, seed, budget)
+            for set_name in sets
+            for m, k in BINS
+            for seed in seeds_for(set_name, m)]
+
+
+def search_complete(n, m, k, seed, budget, prefix):
+    """Check whether a finished search with this budget is already saved.
+
+    A search is finished when final.json exists and records the budget.
+    A run that stopped early with an error has no final.json; a run that
+    hit the redraw cap does have one, and counts as finished.
+
+    Args:
+        n: The number of vertices.
+        m: The number of edges.
+        k: The number of negative edges.
+        seed: The seed.
+        budget: The number of valid children the run should have.
+        prefix: The folder prefix.
+
+    Returns:
+        True if the search is finished with this budget.
+    """
+    path = os.path.join(search_folder(n, m, k, seed, prefix), "final.json")
+    if not os.path.exists(path):
+        return False
+    with open(path) as f:
+        return
+
+
+def write_timing(rows, path):
+    """Merge this run's results into the timing file.
+
+    Rows are keyed by (n, m, k, seed). A search that ran (ok or error)
+    replaces its old row. A skipped search keeps its old row if there is
+    one, so its real timing is never overwritten by 0.
+
+    Args:
+        rows: The results from timed_search.
+        path: The timing file.
+    """
+    table = {}
+    if os.path.exists(path):                        # start from the old file
+        with open(path, newline="") as f:
+            for row in csv.DictReader(f):
+                table[(row["n"], row["m"], row["k"], row["seed"])] = row
+    for set_name, n, m, k, seed, budget, seconds, _, status in rows:
+        key = (str(n), str(m), str(k), str(seed))   # strings, like the file
+        if status == "skipped" and key in table:
+            continue                                # keep the real timing
+        table[key] = {
+            "set": set_name, "n": n, "m": m, "k": k, "seed": seed,
+            "budget": budget, "workers": WORKERS,
+            "seconds": round(seconds, 3), "status": status,
+        }
+    with open(path, "w", newline="") as f:
+        writer = csv.DictWriter(f, fieldnames=TIMING_COLUMNS)
+        writer.writeheader()
+        # Sorted by (n, m, k, seed) as numbers, so the file reads in order.
+        for key in sorted(table, key=lambda t: tuple(int(x) for x in t)):
+            writer.writerow(table[key])
