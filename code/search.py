@@ -52,7 +52,6 @@ W_HIGH = 1000      # highest positive weight
 W_POS_LOW = 1      # lowest positive weight; weight 0 is not allowed
 DRIFT_CAP = 1      # D: k may be at most this far from the target
 
-# Names of the three mutations. Strings, so they read clearly in logs.
 INCREASE = "increase"
 DECREASE = "decrease"
 FLIP = "flip"
@@ -71,10 +70,10 @@ class Move:
         kind: INCREASE, DECREASE or FLIP.
     """
 
-    index: int     # where the edge sits in the list, so it can be replaced
+    index: int
     u: int
     v: int
-    w_old: int     # kept so a move can be checked against the graph
+    w_old: int
     w_new: int
     kind: str
 
@@ -82,8 +81,8 @@ class Move:
     def dk(self):
         """Return the change in k caused by this move: -1, 0 or +1."""
         if self.kind != FLIP:
-            return 0                     # increase and decrease keep the sign
-        return 1 if self.w_new < 0 else -1   # became negative: k goes up
+            return 0
+        return 1 if self.w_new < 0 else -1
 
 
 def count_negative(edges):
@@ -161,7 +160,7 @@ def random_move(edges, rng, k_current, k_target):
     """
     if not edges:
         raise ValueError("cannot move an edge in a graph with no edges")
-    i = rng.randrange(len(edges))              # each edge equally likely
+    i = rng.randrange(len(edges))
     u, v, w = edges[i]
     kind = rng.choice(move_options(w, k_current, k_target))
     low, high = _range_for(w)
@@ -190,17 +189,66 @@ def apply_moves(edges, moves):
     Raises:
         ValueError: If two moves share an edge, or a w_old does not match.
     """
-    child = list(edges)                        # copy: the parent stays intact
+    child = list(edges)
     seen = set()
     for move in moves:
-        if move.index in seen:                 # one move per edge
+        if move.index in seen:
             raise ValueError(f"two moves on edge {move.index}")
         seen.add(move.index)
         u, v, w = child[move.index]
-        # A move made for a different graph must not be applied silently.
         if (u, v, w) != (move.u, move.v, move.w_old):
             raise ValueError(f"move on edge {move.index} does not match")
         child[move.index] = (u, v, move.w_new)
     return child
 
 
+def reachable_from_source(n, edges):
+    """Check whether every vertex can be reached from vertex 0.
+
+    Args:
+        n: The number of vertices.
+        edges: The edge list, as (u, v, w) triples.
+
+    Returns:
+        True if all n vertices are reachable, otherwise False.
+    """
+    adj = to_adj(n, edges)
+    seen = {0}
+    stack = [0]
+    while stack:
+        u = stack.pop()
+        for v, _ in adj[u]:
+            if v not in seen:
+                seen.add(v)
+                stack.append(v)
+    return len(seen) == n
+
+
+def measure_graph(n, edges):
+    """Run BFD on a graph and return its score, cycle flag and raw counts.
+
+    Args:
+        n: The number of vertices.
+        edges: The edge list, as (u, v, w) triples.
+
+    Returns:
+        A tuple (score, has_negative_cycle, work), where score is the
+        RAM-model cost (metrics.ram_cost) and work is the dict of seven
+        counts returned by bfd.
+    """
+    _, work, has_negative_cycle = bfd(n, to_adj(n, edges), 0)
+    return ram_cost(n, work), has_negative_cycle, work
+
+
+def score_graph(n, edges):
+    """Run BFD on a graph and return its score and cycle flag.
+
+    Args:
+        n: The number of vertices.
+        edges: The edge list, as (u, v, w) triples.
+
+    Returns:
+        A tuple (score, has_negative_cycle).
+    """
+    score, has_negative_cycle, _ = measure_graph(n, edges)
+    return score, has_negative_cycle
