@@ -86,3 +86,26 @@ class Move:
         return 1 if self.w_new < 0 else -1   # became negative: k goes up
 
 
+def count_negative(edges):
+    """Return the number of negative edges in a graph.
+
+    Args:
+        edges: The edge list, as (u, v, w) triples.
+
+    Returns:
+        The count of edges whose weight is below zero.
+    """
+    return sum(1 for _, _, w in edges if w < 0)
+
+
+def _range_for(w):
+    """Return the (low, high) range of weights with the same sign as w.
+
+    Args:
+        w: A weight, never 0.
+
+    Returns:
+        (W_LOW, -1) for a negative weight, (W_POS_LOW, W_HIGH) otherwise.
+    """
+    return (W_LOW, -1) if w < 0 else (W_POS_LOW, W_HIGH)
+
