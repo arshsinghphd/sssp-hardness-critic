@@ -32,3 +32,21 @@ Training does not read this file: a training example is the start graph
 and the best graph, stored in final.json. This file is for checking
 (check_pilot.py replays every row), analysis, and later work.
 """
+
+import json                       # new: the moves column is JSON
+from dataclasses import dataclass
+
+# The seven BFD counts, in the order bfd.py names them. Moved here from
+# hill.py, since both the log and the search use them.
+WORK_KEYS = [
+    "rounds", "scans", "relaxations", "updates",
+    "heapified", "pops", "pushes",
+]
+
+CHILDREN_COLUMNS = [
+    "child", "parent", "kind", "moves", "k",
+    "invalid", "score", "accepted", *WORK_KEYS,
+]
+
+KINDS = ("increase", "decrease", "flip", "subset")   # allowed in "kind"
+INVALID_REASONS = ("", "cycle", "k")                 # allowed in "invalid"
