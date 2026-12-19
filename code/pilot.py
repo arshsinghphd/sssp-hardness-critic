@@ -119,7 +119,33 @@ def search_complete(n, m, k, seed, budget, prefix):
     if not os.path.exists(path):
         return False
     with open(path) as f:
-        return
+        return json.load(f).get("budget") == budget
+
+
+def timed_search(job):
+    """Run one search from a job tuple, timing it.
+
+    A failure is returned, not raised, so the other searches still run.
+
+    Args:
+        job: A tuple (set_name, n, m, k, seed, budget, prefix).
+
+    Returns:
+        A tuple (set_name, n, m, k, seed, budget, seconds, error, status),
+        where status is "skipped", "error" or "ok".
+    """
+    set_name, n, m, k, seed, budget, prefix = job
+    if search_complete(n, m, k, seed, budget, prefix):
+        return set_name, n, m, k, seed, budget, 0.0, "", "skipped"
+    began = time.perf_counter()
+    try:
+        hill_climb(n, m, k, seed, budget, prefix=prefix)
+    except Exception:
+        # Keep the full traceback for the log, and carry on with the rest.
+        return (set_name, n, m, k, seed, budget,
+                time.perf_counter() - began, traceback.format_exc(), "error")
+    return (set_name, n, m, k, seed, budget,
+            time.perf_counter() - began, "", "ok")
 
 
 def write_timing(rows, path):
