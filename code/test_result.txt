@@ -1,0 +1,99 @@
+test_cycle_uses_every_round (test_bfd.TestBFD.test_cycle_uses_every_round)
+A reachable negative cycle forces max(n - 1, 2) rounds. ... ok
+test_matches_bellman_ford (test_bfd.TestBFD.test_matches_bellman_ford)
+Same answer as Bellman-Ford on many random graphs. ... ok
+test_negative_cycle_reported (test_bfd.TestBFD.test_negative_cycle_reported)
+A reachable negative cycle is flagged, with work returned. ... ok
+test_paper_tightness_example (test_bfd.TestBFD.test_paper_tightness_example)
+Section 6 graph needs exactly k + 2 = n - 1 rounds. ... ok
+test_readme_example (test_bfd.TestBFD.test_readme_example)
+Distances and rounds on the README's worked example. ... ok
+test_tiny_graphs (test_bfd.TestBFD.test_tiny_graphs)
+n = 1 and n = 2 give no false negative cycle. ... ok
+test_unreachable_negative_cycle_ignored (test_bfd.TestBFD.test_unreachable_negative_cycle_ignored)
+A negative cycle not reachable from s is not flagged. ... ok
+test_unreachable_vertex (test_bfd.TestBFD.test_unreachable_vertex)
+A vertex with no path from s keeps distance infinity. ... ok
+test_every_vertex_reachable (test_graphs.TestRandomGraph.test_every_vertex_reachable)
+Every vertex has a finite distance from 0. ... ok
+test_exact_counts_and_simple (test_graphs.TestRandomGraph.test_exact_counts_and_simple)
+Exactly m edges, k negative, no self-loops or repeats. ... ok
+test_impossible_requests_raise (test_graphs.TestRandomGraph.test_impossible_requests_raise)
+Arguments outside the documented bounds raise ValueError. ... ok
+test_minimum_edges_form_a_cycle (test_graphs.TestRandomGraph.test_minimum_edges_form_a_cycle)
+With m = n and k = 0, every vertex has one in- and one out-edge. ... ok
+test_negative_weights_in_range (test_graphs.TestRandomGraph.test_negative_weights_in_range)
+Every negative weight lies in [W_MIN, -1]. ... ok
+test_no_negative_cycle (test_graphs.TestRandomGraph.test_no_negative_cycle)
+Bellman-Ford finds no negative cycle reachable from 0. ... ok
+test_no_zero_weights (test_graphs.TestRandomGraph.test_no_zero_weights)
+No weight is 0, so every edge has a definite sign. ... ok
+test_positive_weights_in_range (test_graphs.TestRandomGraph.test_positive_weights_in_range)
+Every positive weight is at least W_POS_MIN. ... ok
+test_same_seed_same_graph (test_graphs.TestRandomGraph.test_same_seed_same_graph)
+The same arguments and seed give the same graph. ... ok
+test_tiny_graphs (test_graphs.TestRandomGraph.test_tiny_graphs)
+n = 1 and n = 2 work at the edges of the allowed ranges. ... ok
+test_two_vertices_need_two_edges (test_graphs.TestRandomGraph.test_two_vertices_need_two_edges)
+With n = 2, a single edge cannot form the required cycle. ... ok
+test_isolated_vertex_has_empty_list (test_graphs.TestToAdj.test_isolated_vertex_has_empty_list)
+Every vertex gets an entry, even one with no edges. ... ok
+test_input_is_not_changed (test_search.TestApplyMoves.test_input_is_not_changed)
+apply_moves returns a copy. ... ok
+test_several_moves (test_search.TestApplyMoves.test_several_moves)
+Several moves on distinct edges are all applied. ... ok
+test_stale_move_raises (test_search.TestApplyMoves.test_stale_move_raises)
+A move whose w_old does not match the graph is refused. ... ok
+test_two_moves_on_one_edge_raise (test_search.TestApplyMoves.test_two_moves_on_one_edge_raise)
+Two moves on the same edge are refused. ... ok
+test_dk (test_search.TestMove.test_dk)
+Only flips change k: +1 to negative, -1 to positive. ... ok
+test_counter_table (test_search.TestMoveOptions.test_counter_table)
+The flip follows the k counter's table, with target 40. ... ok
+test_never_empty (test_search.TestMoveOptions.test_never_empty)
+Every weight has at least one option, whatever k is. ... ok
+test_range_ends (test_search.TestMoveOptions.test_range_ends)
+No increase at the top of a range, no decrease at the bottom. ... ok
+test_all_kinds_occur (test_search.TestRandomMove.test_all_kinds_occur)
+Increase, decrease and flip all happen in a long walk. ... ok
+test_arrows_and_size_kept (test_search.TestRandomMove.test_arrows_and_size_kept)
+m and the (u, v) pairs never change; one edge changes. ... ok
+test_each_kind_follows_its_rule (test_search.TestRandomMove.test_each_kind_follows_its_rule)
+Increase goes up, decrease goes down, both keep the sign; a ... ok
+test_empty_graph_raises (test_search.TestRandomMove.test_empty_graph_raises)
+A graph with no edges has nothing to move. ... ok
+test_input_is_not_changed (test_search.TestRandomMove.test_input_is_not_changed)
+random_move leaves the edge list as it was. ... ok
+test_k_stays_within_cap (test_search.TestRandomMove.test_k_stays_within_cap)
+k never moves more than DRIFT_CAP from its target. ... ok
+test_weights_never_zero_and_in_range (test_search.TestRandomMove.test_weights_never_zero_and_in_range)
+Every weight stays in [W_LOW, -1] or [W_POS_LOW, W_HIGH]. ... ok
+test_invalid_accepted (test_log_format.TestRefused.test_invalid_accepted)
+An invalid child is never accepted. ... ok
+test_invalid_with_score (test_log_format.TestRefused.test_invalid_with_score)
+An invalid child has no score. ... ok
+test_no_moves (test_log_format.TestRefused.test_no_moves)
+A child must change something. ... ok
+test_one_move_kind_with_two_moves (test_log_format.TestRefused.test_one_move_kind_with_two_moves)
+Increase, decrease and flip are one-move kinds. ... ok
+test_unknown_kind (test_log_format.TestRefused.test_unknown_kind)
+Only the four kinds are allowed. ... ok
+test_unknown_reason (test_log_format.TestRefused.test_unknown_reason)
+Only "", "cycle" and "k" are allowed as reasons. ... ok
+test_unreadable_value (test_log_format.TestRefused.test_unreadable_value)
+A non-number where a number belongs is refused on reading. ... ok
+test_valid_without_counts (test_log_format.TestRefused.test_valid_without_counts)
+A valid child has all seven BFD counts. ... ok
+test_flip (test_log_format.TestRoundTrip.test_flip)
+A flip survives, with w_new = -w_old. ... ok
+test_invalid_subset (test_log_format.TestRoundTrip.test_invalid_subset)
+An invalid subset child, with no score or counts, survives. ... ok
+test_k_out_of_range (test_log_format.TestRoundTrip.test_k_out_of_range)
+A child refused for its k survives, with reason "k". ... ok
+test_valid_one_move (test_log_format.TestRoundTrip.test_valid_one_move)
+A valid one-move child survives the round trip. ... ok
+
+----------------------------------------------------------------------
+Ran 47 tests in 0.746s
+
+OK
