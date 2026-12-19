@@ -56,3 +56,33 @@ DRIFT_CAP = 1      # D: k may be at most this far from the target
 INCREASE = "increase"
 DECREASE = "decrease"
 FLIP = "flip"
+
+
+@dataclass(frozen=True)
+class Move:
+    """One change to one edge.
+
+    Attributes:
+        index: Position of the edge in the edge list.
+        u: Start vertex of the edge.
+        v: End vertex of the edge.
+        w_old: The weight before the move.
+        w_new: The weight after the move.
+        kind: INCREASE, DECREASE or FLIP.
+    """
+
+    index: int     # where the edge sits in the list, so it can be replaced
+    u: int
+    v: int
+    w_old: int     # kept so a move can be checked against the graph
+    w_new: int
+    kind: str
+
+    @property
+    def dk(self):
+        """Return the change in k caused by this move: -1, 0 or +1."""
+        if self.kind != FLIP:
+            return 0                     # increase and decrease keep the sign
+        return 1 if self.w_new < 0 else -1   # became negative: k goes up
+
+
