@@ -4,16 +4,23 @@ Usage (from the project root, under caffeinate):
     caffeinate -is python code/pilot.py                  (all three sets)
     caffeinate -is python code/pilot.py train            (one set)
     caffeinate -is python code/pilot.py valid --budget 2000 --prefix calib
-                                                         (a short trial)
+                                                         (a short trial;
+                                                         --budget replaces
+                                                         every set's budget)
 
-All runs are at n = 20, in the 14 bins of the experiment design, with a
-budget of 200,000 valid children each (the same for every set):
+All runs are at n = 20, in the 14 bins of the experiment design:
 
     train   training seeds per bin, balanced by edge labels:
             38 seeds (0-37) for m = 50, 13 (0-12) for m = 100,
-            5 (0-4) for m = 195, 2 (0-1) for m = 380; 145 runs
-    valid   seeds 100, 101, 102 in every bin; 42 runs
-    test    seeds 103, 104, 105 in every bin; 42 runs
+            5 (0-4) for m = 195, 2 (0-1) for m = 380; 145 runs.
+            Patience: blocks of 10,000 valid children, stopping after a
+            block with no accepted child, at most 2,000,000. Training
+            runs only make targets, so they need not share a budget.
+    valid   seeds 100, 101, 102 in every bin; 42 runs; a fixed budget
+            of 200,000 valid children, no patience
+    test    seeds 103, 104, 105 in every bin; 42 runs; a fixed budget
+            of 200,000, no patience, so both searches in a test pair
+            spend exactly the same
 
 Each search is one serial chain, so each runs in its own process, at
 most WORKERS at a time (more than four processes writing at once
@@ -40,7 +47,9 @@ import traceback
 from hill import hill_climb, search_folder
 
 N = 20
-BUDGET = 200_000
+BUDGET = 200_000            # validation and test: fixed, no patience
+TRAIN_MAX_BUDGET = 2_000_000  # training: the hard maximum with patience
+TRAIN_PATIENCE = 10_000     # training: block size for patience
 WORKERS = 4
 PREFIX = "run"
 LOG_PATH = "runs/pilot.log"
@@ -81,45 +90,75 @@ def seeds_for(set_name, m):
     return TEST_SEEDS
 
 
-def jobs(sets=SETS, budget=BUDGET):
+def budget_for(set_name):
+    """Return the budget of a set: the fixed budget, or the maximum.
+
+    Args:
+        set_name: "train", "valid" or "test".
+
+    Returns:
+        TRAIN_MAX_BUDGET for training, BUDGET otherwise.
+    """
+    return TRAIN_MAX_BUDGET if set_name == "train" else BUDGET
+
+
+def patience_for(set_name):
+    """Return the patience of a set, or None for a fixed budget.
+
+    Args:
+        set_name: "train", "valid" or "test".
+
+    Returns:
+        TRAIN_PATIENCE for training, None otherwise.
+    """
+    return TRAIN_PATIENCE if set_name == "train" else None
+
+
+def jobs(sets=SETS, budget=None):
     """Return every search of the chosen sets as a job tuple.
 
     Args:
         sets: The set names to include.
-        budget: The number of valid children per run.
+        budget: None to use each set's own budget (budget_for), or a
+            number to use for every set (for trial runs).
 
     Returns:
         A list of tuples (set_name, n, m, k, seed, budget).
     """
-    return [(set_name, N, m, k, seed, budget)
+    return [(set_name, N, m, k, seed,
+             budget_for(set_name) if budget is None else budget)
             for set_name in sets
             for m, k in BINS
             for seed in seeds_for(set_name, m)]
 
 
-def search_complete(n, m, k, seed, budget, prefix):
-    """Check whether a finished search with this budget is already saved.
+def search_complete(n, m, k, seed, budget, patience, prefix):
+    """Check whether a finished search with these settings is saved.
 
-    A search is finished when final.json exists and records the budget.
-    A run that stopped early with an error has no final.json; a run that
-    hit the redraw cap does have one, and counts as finished.
+    A search is finished when final.json exists and records the same
+    budget and patience. A run that stopped early with an error has no
+    final.json; a run that stopped by patience or hit the redraw cap
+    does have one, and counts as finished.
 
     Args:
         n: The number of vertices.
         m: The number of edges.
         k: The number of negative edges.
         seed: The seed.
-        budget: The number of valid children the run should have.
+        budget: The budget (or maximum) the run should have.
+        patience: The patience the run should have, or None.
         prefix: The folder prefix.
 
     Returns:
-        True if the search is finished with this budget.
+        True if the search is finished with these settings.
     """
     path = os.path.join(search_folder(n, m, k, seed, prefix), "final.json")
     if not os.path.exists(path):
         return False
     with open(path) as f:
-        return json.load(f).get("budget") == budget
+        final = json.load(f)
+    return (final.get("budget") == budget
+            and final.get("patience") == patience)
 
 
 def timed_search(job):
@@ -135,11 +174,12 @@ def timed_search(job):
         where status is "skipped", "error" or "ok".
     """
     set_name, n, m, k, seed, budget, prefix = job
-    if search_complete(n, m, k, seed, budget, prefix):
+    patience = patience_for(set_name)
+    if search_complete(n, m, k, seed, budget, patience, prefix):
         return set_name, n, m, k, seed, budget, 0.0, "", "skipped"
     began = time.perf_counter()
     try:
-        hill_climb(n, m, k, seed, budget, prefix=prefix)
+        hill_climb(n, m, k, seed, budget, prefix=prefix, patience=patience)
     except Exception:
         return (set_name, n, m, k, seed, budget,
                 time.perf_counter() - began, traceback.format_exc(), "error")
@@ -179,12 +219,12 @@ def write_timing(rows, path):
             writer.writerow(table[key])
 
 
-def run_pilot(sets=SETS, budget=BUDGET, prefix=PREFIX):
+def run_pilot(sets=SETS, budget=None, prefix=PREFIX):
     """Run every search of the chosen sets, then write the log and timing.
 
     Args:
         sets: The set names to run.
-        budget: The number of valid children per run.
+        budget: None for each set's own budget, or a number for all.
         prefix: The folder prefix (use another, such as "calib", for
             trial runs so they never mix with real data).
     """
@@ -194,8 +234,9 @@ def run_pilot(sets=SETS, budget=BUDGET, prefix=PREFIX):
         format="%(asctime)s %(levelname)s %(message)s",
     )
     all_jobs = [(*job, prefix) for job in jobs(sets, budget)]
-    logging.info("pilot start: sets=%s budget=%d prefix=%s workers=%d "
-                 "searches=%d", ",".join(sets), budget, prefix, WORKERS,
+    logging.info("pilot start: sets=%s budget=%s prefix=%s workers=%d "
+                 "searches=%d", ",".join(sets),
+                 "per set" if budget is None else budget, prefix, WORKERS,
                  len(all_jobs))
     began = time.perf_counter()
     rows = []
@@ -226,7 +267,8 @@ def main():
     # No default here: argparse would check a list default against the
     # choices and reject it. An empty list means every set.
     parser.add_argument("sets", nargs="*", choices=SETS)
-    parser.add_argument("--budget", type=int, default=BUDGET)
+    parser.add_argument("--budget", type=int, default=None,
+                        help="one budget for every set (trial runs)")
     parser.add_argument("--prefix", default=PREFIX)
     args = parser.parse_args()
     run_pilot(tuple(args.sets) or SETS, args.budget, args.prefix)

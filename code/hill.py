@@ -10,6 +10,14 @@ valid children scored. Invalid children are logged but do not count. If
 REDRAW_CAP invalid children come in a row, the run ends early and is
 recorded as hitting the cap.
 
+Patience (training runs only). With patience P, the run is checked after
+every P valid children: if that block of P accepted no child, the run
+stops there; otherwise it goes on. The budget is then a hard maximum.
+Validation and test runs use no patience: both searches in a test pair
+spend exactly the same fixed budget. A run with patience repeats the
+same children as a fixed-budget run with the same seed, up to the point
+where it stops.
+
 The result of a run is the best graph seen whose k equals the start's k
 (the target), with its score. Because only strictly higher children are
 kept, the current graph is always the best seen; but it may have k one
@@ -21,7 +29,7 @@ The guided search and the random-subset control will be added here
 later; they need trained models.
 
 Usage (from the project root, under caffeinate):
-    caffeinate -is python code/hill.py N M K SEED BUDGET
+    caffeinate -is python code/hill.py N M K SEED BUDGET [--patience P]
 
 Files written to runs/<prefix>_n<N>_m<M>_k<K>_seed<SEED>/:
 
@@ -30,7 +38,8 @@ Files written to runs/<prefix>_n<N>_m<M>_k<K>_seed<SEED>/:
   smaller). Python reads it directly with gzip.open; no separate unzip
   step is needed.
 - improvements.csv: one row per accepted child.
-- final.json: the start, the counts, the result, the start graph and
+- final.json: the start, the counts, the result, why the run stopped
+  ("budget", "patience" or "cap"), the start graph and
   the best graph with k = target, and, for both graphs, the features
   from features.py plus each edge's slack. The features are saved for
   analysis and later work; the models are never given them.
@@ -147,8 +156,8 @@ def _open_outputs(folder):
     return children_file, improvements_file, children, improvements
 
 
-def hill_climb(n, m, k, seed, budget, prefix="run"):
-    """Run the unguided search until budget valid children are scored.
+def hill_climb(n, m, k, seed, budget, prefix="run", patience=None):
+    """Run the unguided search until it stops by budget, patience or cap.
 
     Args:
         n: The number of vertices.
@@ -156,8 +165,12 @@ def hill_climb(n, m, k, seed, budget, prefix="run"):
         k: The number of negative edges in the starting graph; this is
             the target k.
         seed: The seed for the starting graph and for the moves.
-        budget: The number of valid children to score.
+        budget: The number of valid children to score; with patience,
+            the most the run may score.
         prefix: The folder prefix for the output files.
+        patience: None for a fixed budget; otherwise the block size P,
+            and the run stops after a block of P valid children with no
+            accepted child.
 
     Returns:
         The folder that holds the output files.
@@ -170,10 +183,22 @@ def hill_climb(n, m, k, seed, budget, prefix="run"):
     best, best_score = start, score           # best graph with k = target
     attempts = valid = invalid = accepted = in_a_row = 0
     hit_cap = False
+    stopped_by = "budget"
+    checked_at = accepted_at_check = 0   # the last patience check
     began = time.perf_counter()
     cf, imf, children, improvements = _open_outputs(folder)
     try:
         while valid < budget:
+            # Patience: at the end of each block of P valid children,
+            # stop if the block accepted nothing. checked_at makes sure
+            # each block is checked once, even if invalid tries follow.
+            if (patience and valid and valid % patience == 0
+                    and valid != checked_at):
+                checked_at = valid
+                if accepted == accepted_at_check:
+                    stopped_by = "patience"
+                    break
+                accepted_at_check = accepted
             attempts += 1
             move = random_move(current, rng, k_now, target)
             child = apply_moves(current, [move])
@@ -189,6 +214,7 @@ def hill_climb(n, m, k, seed, budget, prefix="run"):
                 ).to_row())
                 if in_a_row >= REDRAW_CAP:   # stuck: end the run here
                     hit_cap = True
+                    stopped_by = "cap"
                     break
                 continue
             in_a_row = 0
@@ -216,7 +242,8 @@ def hill_climb(n, m, k, seed, budget, prefix="run"):
         imf.close()
     summary = {
         "n": n, "start_m": m, "start_k": k, "seed": seed,
-        "budget": budget, "valid": valid, "invalid": invalid,
+        "budget": budget, "patience": patience, "stopped_by": stopped_by,
+        "valid": valid, "invalid": invalid,
         "attempts": attempts, "improvements": accepted,
         "hit_cap": hit_cap,
         "final_score": score, "final_k": k_now,
@@ -245,9 +272,10 @@ def main(argv):
     parser.add_argument("seed", type=int)
     parser.add_argument("budget", type=int)
     parser.add_argument("--prefix", default="run")
+    parser.add_argument("--patience", type=int, default=None)
     args = parser.parse_args(argv)
     folder = hill_climb(args.n, args.m, args.k, args.seed, args.budget,
-                        prefix=args.prefix)
+                        prefix=args.prefix, patience=args.patience)
     print(f"Saved {folder}")
 
 

@@ -1,9 +1,9 @@
 # Learning which graphs are hard for negative-weight shortest paths
 
 > **Status (December 2026).** A new experiment is designed and recorded in
-> `experiment_design.md`. Its code is not yet written: the pipeline in
-> `code/` still implements the First Experiment. Two earlier experiments
-> failed their main test; their results are summarised below.
+> `experiment_design.md`. Its data-generation code is written and tested;
+> the models and guided search are next. Two earlier experiments failed
+> their main test; their results are summarised below.
 
 ## Question
 
@@ -29,7 +29,9 @@ Full design, with reasons and worked examples: `experiment_design.md`.
 - **Seeds.** 145 training graphs, balanced so each m row supplies about
   the same number of edge labels; validation seeds 100–102 and test seeds
   103–105 in every bin.
-- **Search.** A hill climb with 200,000 valid children per run. Each step
+- **Search.** A hill climb: 200,000 valid children per validation and
+  test run; training runs continue in blocks of 10,000 while they still
+  improve (at most 2,000,000). Each step
   picks an edge, then a weight increase, a weight decrease or a sign flip
   (w → −w). k may drift at most 1 from its start. A child with a negative
   cycle is invalid and not counted. A run's result is the best graph seen
@@ -125,22 +127,27 @@ runs end (start graph in, best graph out) instead.
 
 ## What is built
 
-The code reflects the First Experiment; the new experiment needs the
-changes listed in `ROADMAP.md`.
+The data-generation code is updated for the new experiment. The models,
+training and guided search still implement the First Experiment and are
+being rewritten.
 
 - **Algorithm and score:** `bfd.py`, `metrics.py`.
-- **Graphs and moves:** `graphs.py`, `search.py`.
-- **Search and logs:** `hill.py`, `log_format.py`.
-- **Runs and checks:** `pilot.py`, `check_pilot.py`.
+- **Graphs and moves:** `graphs.py` (no weight 0), `search.py`
+  (increase, decrease and flip, with the k counter).
+- **Search and logs:** `hill.py` (the unguided search), `log_format.py`
+  (`children.csv.gz`, one row per child).
+- **Runs and checks:** `pilot.py` (the n = 20 bins and seeds),
+  `check_pilot.py` (replays every log).
 - **Features:** `features.py` (distances, negative counts, shortest-path
   flags, tree depth, tree-negative edges). In the new experiment these are
   saved for analysis but not given to the models.
-- **Models and training (First Experiment):** `models.py`,
-  `ranker_data.py`, `train_full.py`, `evaluate_size.py`.
+- **Models and training (First Experiment, to be rewritten):**
+  `models.py`, `ranker_data.py`, `train_full.py`, `evaluate_size.py`.
 - **Second Experiment:** `iterative.py`.
-- **Comparison:** `compare_pairs.py`.
+- **Comparison (to be updated):** `compare_pairs.py`.
 - **Tests:** `test_bfd.py`, `test_graphs.py`, `test_search.py`,
-  `test_models.py`.
+  `test_log_format.py` (47 tests, passing); `test_models.py` (First
+  Experiment, to be rewritten).
 
 ## Limits of the new experiment
 
@@ -161,7 +168,6 @@ model".
   training, diagnostics, discussions).
 - `experiment_design.md`: the design, with decisions and reasons.
 - `intermediate_results_first_experiment.md`: First Experiment results.
-- `failed_experiment/`: files related to the failed first attempt.
 
 Run every command from the project root. Every Python run, short or long,
 runs under `caffeinate -is`, so the Mac does not sleep mid-run:
