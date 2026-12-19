@@ -77,3 +77,43 @@ def start_graph(n, seed, m, k):
     if has_negative_cycle or not reachable_from_source(n, edges):
         raise RuntimeError("the starting graph is not valid")
     return edges, score, work
+
+
+def search_folder(n, m, k, seed, prefix="run"):
+    """Return the output folder for one start and seed.
+
+    Args:
+        n: The number of vertices.
+        m: The number of edges in the starting graph.
+        k: The number of negative edges in the starting graph.
+        seed: The seed for the search.
+        prefix: The folder prefix, so different searches never share a
+            folder.
+
+    Returns:
+        The folder path, such as runs/run_n20_m50_k20_seed0.
+    """
+    return f"runs/{prefix}_n{n}_m{m}_k{k}_seed{seed}"
+
+
+def saved_features(n, edges):
+    """Return the theory-based features of a graph, for saving only.
+
+    These are the features from features.py plus each edge's slack,
+    w(u, v) + dist(u) - dist(v): 0 for an edge on a shortest path,
+    otherwise how far its weight is from mattering. They are written to
+    final.json for analysis and later work. The models never see them.
+
+    Args:
+        n: The number of vertices.
+        edges: The edge list of a graph with no negative cycle.
+
+    Returns:
+        A dict with the features.parent_features keys and "slack".
+    """
+    feats = parent_features(n, edges)    # dist, neg, on_sp, parent, ...
+    dist = feats["dist"]
+    feats["slack"] = [w + dist[u] - dist[v] for u, v, w in edges]
+    return feats
+
+
