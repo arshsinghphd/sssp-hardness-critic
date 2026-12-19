@@ -174,4 +174,33 @@ def random_move(edges, rng, k_current, k_target):
     return Move(i, u, v, w, w_new, kind)
 
 
+def apply_moves(edges, moves):
+    """Return a copy of a graph with a list of moves applied.
+
+    The moves must be on distinct edges, and each move's w_old must match
+    the graph, so a stale move is never applied by mistake.
+
+    Args:
+        edges: The edge list, as (u, v, w) triples. It is not changed.
+        moves: A list of Move objects on distinct edges.
+
+    Returns:
+        A new edge list of the same length.
+
+    Raises:
+        ValueError: If two moves share an edge, or a w_old does not match.
+    """
+    child = list(edges)                        # copy: the parent stays intact
+    seen = set()
+    for move in moves:
+        if move.index in seen:                 # one move per edge
+            raise ValueError(f"two moves on edge {move.index}")
+        seen.add(move.index)
+        u, v, w = child[move.index]
+        # A move made for a different graph must not be applied silently.
+        if (u, v, w) != (move.u, move.v, move.w_old):
+            raise ValueError(f"move on edge {move.index} does not match")
+        child[move.index] = (u, v, move.w_new)
+    return child
+
 
