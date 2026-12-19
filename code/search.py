@@ -138,3 +138,40 @@ def move_options(w, k_current, k_target):
         options.append(FLIP)
     return options
 
+
+def random_move(edges, rng, k_current, k_target):
+    """Draw one random move: an edge first, then one of its mutations.
+
+    The edge is chosen uniformly from the m edges. The mutation is chosen
+    with equal probability among the options allowed for that edge (see
+    move_options). Choosing only among possible options is the same as
+    redrawing an impossible one from the options left.
+
+    Args:
+        edges: The current edge list, as (u, v, w) triples.
+        rng: A random.Random instance.
+        k_current: The number of negative edges in the current graph.
+        k_target: The number of negative edges in the start graph.
+
+    Returns:
+        The Move.
+
+    Raises:
+        ValueError: If the graph has no edges.
+    """
+    if not edges:
+        raise ValueError("cannot move an edge in a graph with no edges")
+    i = rng.randrange(len(edges))              # each edge equally likely
+    u, v, w = edges[i]
+    kind = rng.choice(move_options(w, k_current, k_target))
+    low, high = _range_for(w)
+    if kind == INCREASE:
+        w_new = rng.randint(w + 1, high)   # strictly higher, same sign
+    elif kind == DECREASE:
+        w_new = rng.randint(low, w - 1)    # strictly lower, same sign
+    else:
+        w_new = -w                         # flip: same size, other sign
+    return Move(i, u, v, w, w_new, kind)
+
+
+
