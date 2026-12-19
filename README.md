@@ -29,7 +29,7 @@ Full design, with reasons and worked examples: `experiment_design.md`.
 - **Seeds.** 145 training graphs, balanced so each m row supplies about
   the same number of edge labels; validation seeds 100–102 and test seeds
   103–105 in every bin.
-- **Search.** A hill climb with 50,000 valid children per run. Each step
+- **Search.** A hill climb with 200,000 valid children per run. Each step
   picks an edge, then a weight increase, a weight decrease or a sign flip
   (w → −w). k may drift at most 1 from its start. A child with a negative
   cycle is invalid and not counted. A run's result is the best graph seen

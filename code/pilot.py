@@ -7,7 +7,7 @@ Usage (from the project root, under caffeinate):
                                                          (a short trial)
 
 All runs are at n = 20, in the 14 bins of the experiment design, with a
-budget of 50,000 valid children each (the same for every set):
+budget of 200,000 valid children each (the same for every set):
 
     train   training seeds per bin, balanced by edge labels:
             38 seeds (0-37) for m = 50, 13 (0-12) for m = 100,
@@ -40,8 +40,8 @@ import traceback
 from hill import hill_climb, search_folder
 
 N = 20
-BUDGET = 50_000
-WORKERS = 4                  # at most four processes writing at once
+BUDGET = 200_000
+WORKERS = 4
 PREFIX = "run"
 LOG_PATH = "runs/pilot.log"
 TIMING_PATH = "runs/pilot_timing.csv"
@@ -75,7 +75,7 @@ def seeds_for(set_name, m):
         A tuple of seeds.
     """
     if set_name == "train":
-        return tuple(range(TRAIN_SEEDS_PER_BIN[m]))   # e.g. 0-37 for m = 50
+        return tuple(range(TRAIN_SEEDS_PER_BIN[m]))
     if set_name == "valid":
         return VALID_SEEDS
     return TEST_SEEDS
@@ -141,7 +141,6 @@ def timed_search(job):
     try:
         hill_climb(n, m, k, seed, budget, prefix=prefix)
     except Exception:
-        # Keep the full traceback for the log, and carry on with the rest.
         return (set_name, n, m, k, seed, budget,
                 time.perf_counter() - began, traceback.format_exc(), "error")
     return (set_name, n, m, k, seed, budget,
@@ -160,14 +159,14 @@ def write_timing(rows, path):
         path: The timing file.
     """
     table = {}
-    if os.path.exists(path):                        # start from the old file
+    if os.path.exists(path):
         with open(path, newline="") as f:
             for row in csv.DictReader(f):
                 table[(row["n"], row["m"], row["k"], row["seed"])] = row
     for set_name, n, m, k, seed, budget, seconds, _, status in rows:
-        key = (str(n), str(m), str(k), str(seed))   # strings, like the file
+        key = (str(n), str(m), str(k), str(seed))
         if status == "skipped" and key in table:
-            continue                                # keep the real timing
+            continue
         table[key] = {
             "set": set_name, "n": n, "m": m, "k": k, "seed": seed,
             "budget": budget, "workers": WORKERS,
@@ -176,7 +175,6 @@ def write_timing(rows, path):
     with open(path, "w", newline="") as f:
         writer = csv.DictWriter(f, fieldnames=TIMING_COLUMNS)
         writer.writeheader()
-        # Sorted by (n, m, k, seed) as numbers, so the file reads in order.
         for key in sorted(table, key=lambda t: tuple(int(x) for x in t)):
             writer.writerow(table[key])
 
@@ -202,7 +200,6 @@ def run_pilot(sets=SETS, budget=BUDGET, prefix=PREFIX):
     began = time.perf_counter()
     rows = []
     with multiprocessing.Pool(WORKERS) as pool:
-        # Results arrive as each search finishes, so the log shows progress.
         for row in pool.imap_unordered(timed_search, all_jobs):
             rows.append(row)
             set_name, n, m, k, seed, _, seconds, error, status = row
@@ -213,7 +210,6 @@ def run_pilot(sets=SETS, budget=BUDGET, prefix=PREFIX):
                 logging.error("search %s failed:\n%s", label, error)
             else:
                 logging.info("search %s finished in %.1f s", label, seconds)
-    # Trial runs get their own timing file, so real timings stay clean.
     timing_path = (TIMING_PATH if prefix == PREFIX
                    else f"runs/{prefix}_timing.csv")
     write_timing(rows, timing_path)

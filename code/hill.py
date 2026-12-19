@@ -25,7 +25,10 @@ Usage (from the project root, under caffeinate):
 
 Files written to runs/<prefix>_n<N>_m<M>_k<K>_seed<SEED>/:
 
-- children.csv: one row per child tried, valid or not (see log_format).
+- children.csv.gz: one row per child tried, valid or not (see
+  log_format), compressed with gzip as it is written (about 5 times
+  smaller). Python reads it directly with gzip.open; no separate unzip
+  step is needed.
 - improvements.csv: one row per accepted child.
 - final.json: the start, the counts, the result, the start graph and
   the best graph with k = target, and, for both graphs, the features
@@ -35,13 +38,14 @@ Files written to runs/<prefix>_n<N>_m<M>_k<K>_seed<SEED>/:
 
 import argparse
 import csv
+import gzip
 import json
 import os
 import random
 import sys
 import time
 
-from features import parent_features      # for the saved features only
+from features import parent_features
 from graphs import random_graph
 from log_format import CHILDREN_COLUMNS, WORK_KEYS, Child
 from search import (
@@ -111,7 +115,7 @@ def saved_features(n, edges):
     Returns:
         A dict with the features.parent_features keys and "slack".
     """
-    feats = parent_features(n, edges)    # dist, neg, on_sp, parent, ...
+    feats = parent_features(n, edges)
     dist = feats["dist"]
     feats["slack"] = [w + dist[u] - dist[v] for u, v, w in edges]
     return feats
@@ -120,6 +124,10 @@ def saved_features(n, edges):
 def _open_outputs(folder):
     """Create the folder and open the two per-child files for writing.
 
+    children.csv.gz is written through gzip in text mode, so rows go in
+    as plain CSV and come out compressed on disk. improvements.csv is
+    small and stays plain.
+
     Args:
         folder: The output folder.
 
@@ -127,12 +135,14 @@ def _open_outputs(folder):
         A tuple (children_file, improvements_file, children_writer,
         improvements_writer), with the header rows already written.
     """
-    os.makedirs(folder, exist_ok=True)       # no error if it exists
-    children_file = open(f"{folder}/children.csv", "w", newline="")
+    os.makedirs(folder, exist_ok=True)
+    # "wt" = write text; gzip compresses as the rows are written.
+    children_file = gzip.open(f"{folder}/children.csv.gz", "wt",
+                              newline="")
     improvements_file = open(f"{folder}/improvements.csv", "w", newline="")
     children = csv.writer(children_file)
     improvements = csv.writer(improvements_file)
-    children.writerow(CHILDREN_COLUMNS)       # from log_format.py
+    children.writerow(CHILDREN_COLUMNS)
     improvements.writerow(IMPROVEMENT_COLUMNS)
     return children_file, improvements_file, children, improvements
 
@@ -152,27 +162,25 @@ def hill_climb(n, m, k, seed, budget, prefix="run"):
     Returns:
         The folder that holds the output files.
     """
-    rng = random.Random(seed)                 # all moves come from this
+    rng = random.Random(seed)
     folder = search_folder(n, m, k, seed, prefix)
     start, score, _ = start_graph(n, seed, m, k)
     target = count_negative(start)            # equals k
-    current, k_now = start, target            # the current graph and its k
+    current, k_now = start, target
     best, best_score = start, score           # best graph with k = target
     attempts = valid = invalid = accepted = in_a_row = 0
-    hit_cap = False                           # set if REDRAW_CAP is reached
+    hit_cap = False
     began = time.perf_counter()
     cf, imf, children, improvements = _open_outputs(folder)
-
     try:
         while valid < budget:
             attempts += 1
             move = random_move(current, rng, k_now, target)
-            child = apply_moves(current, [move])       # one move per child
-            child_k = k_now + move.dk                  # flips change k
+            child = apply_moves(current, [move])
+            child_k = k_now + move.dk
             moves = ((move.u, move.v, move.w_old, move.w_new),)
             child_score, has_cycle, work = measure_graph(n, child)
             if has_cycle:
-                # Invalid: logged, not counted toward the budget.
                 invalid += 1
                 in_a_row += 1
                 children.writerow(Child(
@@ -183,9 +191,9 @@ def hill_climb(n, m, k, seed, budget, prefix="run"):
                     hit_cap = True
                     break
                 continue
-            in_a_row = 0                     # a valid child resets the count
+            in_a_row = 0
             valid += 1
-            is_better = child_score > score  # strictly higher only
+            is_better = child_score > score
             children.writerow(Child(
                 attempts, accepted, move.kind, moves, child_k,
                 "", child_score, is_better, work,
@@ -201,23 +209,22 @@ def hill_climb(n, m, k, seed, budget, prefix="run"):
                 *[work[key] for key in WORK_KEYS],
             ])
             current, score, k_now = child, child_score, child_k
-            # The result: the best graph whose k equals the target.
             if k_now == target and score > best_score:
                 best, best_score = current, score
     finally:
-        cf.close()                    # closed even if the run fails
+        cf.close()
         imf.close()
     summary = {
         "n": n, "start_m": m, "start_k": k, "seed": seed,
         "budget": budget, "valid": valid, "invalid": invalid,
         "attempts": attempts, "improvements": accepted,
         "hit_cap": hit_cap,
-        "final_score": score, "final_k": k_now,   # the current graph
-        "best_score": best_score,                 # the run's result
+        "final_score": score, "final_k": k_now,
+        "best_score": best_score,
         "seconds": round(time.perf_counter() - began, 3),
         "start_edges": [list(e) for e in start],
         "best_edges": [list(e) for e in best],
-        "start_features": saved_features(n, start),   # saved, not used
+        "start_features": saved_features(n, start),
         "best_features": saved_features(n, best),
     }
     with open(f"{folder}/final.json", "w") as f:
@@ -237,7 +244,7 @@ def main(argv):
     parser.add_argument("k", type=int)
     parser.add_argument("seed", type=int)
     parser.add_argument("budget", type=int)
-    parser.add_argument("--prefix", default="run")   # output folder prefix
+    parser.add_argument("--prefix", default="run")
     args = parser.parse_args(argv)
     folder = hill_climb(args.n, args.m, args.k, args.seed, args.budget,
                         prefix=args.prefix)

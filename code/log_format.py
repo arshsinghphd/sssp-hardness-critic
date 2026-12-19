@@ -1,4 +1,4 @@
-"""The format of children.csv: one log row per child tried.
+"""The format of children.csv.gz: one log row per child tried.
 
 hill.py writes rows with Child.to_row, and readers such as check_pilot.py
 read them with Child.from_row. Keeping the column list and the
@@ -28,6 +28,9 @@ The seven counts are logged for every valid child, so the score can be
 recomputed under another measure (for example rounds alone) with no new
 BFD runs.
 
+The file is written and read through gzip (hill.py, check_pilot.py), so
+it is compressed on disk; the rows themselves are plain CSV.
+
 Training does not read this file: a training example is the start graph
 and the best graph, stored in final.json. This file is for checking
 (check_pilot.py replays every row), analysis, and later work.
@@ -52,7 +55,7 @@ INVALID_REASONS = ("", "cycle", "k")
 
 @dataclass(frozen=True)
 class Child:
-    """One row of children.csv.
+    """One row of children.csv.gz.
 
     Attributes:
         child: The attempt number of this child.

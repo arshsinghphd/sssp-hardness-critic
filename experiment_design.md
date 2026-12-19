@@ -13,7 +13,7 @@ Dinitz and Itzhak 2017), using the same budget of BFD scorings as a random
 search.
 
 **Main question.** At n = 20, starting from the same graph with the same
-budget of 50,000 scorings, does a search guided by a trained model end
+budget of 200,000 scorings, does a search guided by a trained model end
 with a higher score than the unguided random search?
 
 **Secondary questions.** Do the five model types (GNN, CNN, RNN, linear,
@@ -183,7 +183,7 @@ are flips.
 
 ```text
 best = current = start graph
-repeat until 50,000 valid children are scored:
+repeat until 200,000 valid children are scored:
     child = current with one random move (rules above)
     if child is invalid: discard it (not counted)
     score child
@@ -202,7 +202,7 @@ from target − 1 keeps failing.
 ```text
 best = start graph
 P = model(best)                         # proposal: sign and weight per edge
-repeat until 50,000 valid children are scored:
+repeat until 200,000 valid children are scored:
     D = edges where P differs from best
     if D is empty: D = one random move    # nothing left to suggest
     r = random size from 1 to |D|
@@ -229,7 +229,7 @@ changes come from random moves instead of the model:
 
 ```text
 best = start graph
-repeat until 50,000 valid children are scored:
+repeat until 200,000 valid children are scored:
     r = random size from 1 to R
     child = best with r random moves (rules above) on r distinct edges
     if child is invalid: discard it (not counted), draw again
@@ -242,7 +242,7 @@ unguided search changes one, so a guided win could come from changing
 many edges at once rather than from learning. Comparing the model's
 subsets with random subsets holds the subset size equal; comparing random
 subsets with single random edits shows the effect of changing many edges
-at once. Cost: 42 test runs of 50,000, the same as one guided model.
+at once. Cost: 42 test runs of 200,000, the same as one guided model.
 
 **R (fixed from validation).** One shared control for all five models.
 After training, measure |D| (the number of edges where a model's
@@ -266,8 +266,13 @@ not as a result in its own right.
 
 ### Budget and validity, for all searches
 
-- **Budget:** 50,000 valid children per run, for every run (training
+- **Budget:** 200,000 valid children per run, for every run (training
   data, validation, testing). Wall-clock time is recorded, not equalised.
+  Chosen after a calibration on the Mac (the 42 validation runs at
+  5,000): scaled up, the 145 training runs take about 25 to 75 minutes
+  with 4 workers, inside the 2–3 hour limit per batch. Raised from
+  50,000 so the best graphs move further from their start graphs; bins
+  that stall early gain little from the extra budget.
 - **Negative cycles:** a child with a negative cycle is invalid, its score
   is never used, and it is not counted toward the budget. By Dinitz and
   Itzhak (2017), Fact 3.1(3), BFD on a reachable negative cycle runs its
@@ -317,10 +322,15 @@ graph and this best graph.
 
 Each search writes, in `runs/<prefix>_n<N>_m<M>_k<K>_seed<S>/`:
 
-- `children.csv`: one row per child tried (`child, parent, u, v, w_old,
-  w_new, invalid, score, accepted`), plus the seven BFD counts (rounds,
-  scans, relaxations, updates, heapified, pops, pushes) for every valid
-  child. A sign flip appears as w_new = −w_old. The counts are logged so
+- `children.csv.gz`: one row per child tried (`child, parent, kind,
+  moves, k, invalid, score, accepted`), plus the seven BFD counts
+  (rounds, scans, relaxations, updates, heapified, pops, pushes) for
+  every valid child. `moves` lists each changed edge as
+  [u, v, w_old, w_new], so the same columns serve one-move and subset
+  children; a sign flip appears as w_new = −w_old. `invalid` gives the
+  reason ("cycle" or "k"). The file is compressed with gzip as it is
+  written and read directly by Python (about 5.5 times smaller: about
+  4 GB for the 229 unguided runs uncompressed, under 1 GB compressed). The counts are logged so
   the score can be recomputed under another measure (for example rounds
   alone) if reviewers ask, with no new BFD runs.
 - `improvements.csv`: one row per accepted child.
@@ -496,7 +506,7 @@ significance only, with no minimum size of effect.
 
 ### Secondary measures
 
-1. **Score curve.** Best score after every 5,000 scorings, divided by the
+1. **Score curve.** Best score after every 20,000 scorings, divided by the
    unguided result for the same pair.
 2. **Acceptance rate.** Accepted children ÷ valid children scored.
 3. **Invalid rate and redraws.** For each search, including guided
@@ -511,7 +521,7 @@ significance only, with no minimum size of effect.
 
 ## Fixed before the primary test
 
-- The moves, the k counter and D = 1; the 50,000 budget.
+- The moves, the k counter and D = 1; the 200,000 budget.
 - The bins and seeds above.
 - The guided policy, the redraw cap, and the control's R for each bin.
 - λ (one value, chosen with the GNN); for each model, the epoch kept; the

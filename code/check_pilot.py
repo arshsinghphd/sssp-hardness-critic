@@ -12,7 +12,7 @@ skipped. Each check prints PASS or FAIL, and the script exits with status
 Checks:
 - folders and output files: each run search has its three files.
 - timing file: each run search has a row, with no error status.
-- replay: children.csv is replayed in order from the start graph. Every
+- replay: children.csv.gz is replayed in order from the start graph. Every
   row must follow the rules: one move per child; the move matches the
   current graph; increase goes up and decrease goes down within the
   sign's range; a flip is exactly w -> -w and allowed by the k counter;
@@ -34,6 +34,7 @@ tenth of the budget (stalled), and runs that hit the redraw cap.
 
 import argparse
 import csv
+import gzip
 import json
 import os
 import sys
@@ -61,7 +62,7 @@ def output_path(n, m, k, seed, prefix, name):
         k: The number of negative edges.
         seed: The seed.
         prefix: The folder prefix.
-        name: The file name, such as children.csv.
+        name: The file name, such as children.csv.gz.
 
     Returns:
         The path as a string.
@@ -95,7 +96,7 @@ def check_folders(run_jobs, prefix):
     """
     problems = []
     for _, n, m, k, seed, _ in run_jobs:
-        for name in ("children.csv", "improvements.csv", "final.json"):
+        for name in ("children.csv.gz", "improvements.csv", "final.json"):
             path = output_path(n, m, k, seed, prefix, name)
             if not os.path.exists(path):
                 problems.append(f"missing {path}")
@@ -137,7 +138,7 @@ def _check_move(at, edges, position, child, k_now, target):
         at: A label for messages.
         edges: The current edge list.
         position: Maps (u, v) to its index in edges.
-        child: The Child read from children.csv.
+        child: The Child read from children.csv.gz.
         k_now: The current graph's k.
         target: The start graph's k.
 
@@ -184,8 +185,9 @@ def check_run(job, prefix):
     """
     _, n, m, k, seed, budget = job
     where = f"n={n} m={m} k={k} seed={seed}"
-    with open(output_path(n, m, k, seed, prefix, "children.csv"),
-              newline="") as f:
+    # "rt" = read text; gzip decompresses as the rows are read.
+    with gzip.open(output_path(n, m, k, seed, prefix, "children.csv.gz"),
+                   "rt", newline="") as f:
         rows = list(csv.DictReader(f))
     with open(output_path(n, m, k, seed, prefix, "improvements.csv"),
               newline="") as f:
@@ -300,7 +302,7 @@ def accepted_count(rows):
     """Return the number of rows marked accepted.
 
     Args:
-        rows: The rows of children.csv, as dicts.
+        rows: The rows of children.csv.gz, as dicts.
 
     Returns:
         The count of rows with accepted = 1.
