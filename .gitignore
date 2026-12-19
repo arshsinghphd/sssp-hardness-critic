@@ -12,12 +12,12 @@ __pycache__/
 
 # Large generated outputs (scored graphs, logs)
 runs/
-experiment_failed/runs*/
+*/runs*/
 
 # Utility files
 time_it*
 
-# reference journal
+# reference journals
 *.pdf
 
 # presentations
