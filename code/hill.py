@@ -32,3 +32,48 @@ Files written to runs/<prefix>_n<N>_m<M>_k<K>_seed<SEED>/:
   from features.py plus each edge's slack. The features are saved for
   analysis and later work; the models are never given them.
 """
+
+import argparse
+import csv
+import json
+import os
+import random
+import sys
+import time
+
+from features import parent_features      # for the saved features only
+from graphs import random_graph
+from log_format import CHILDREN_COLUMNS, WORK_KEYS, Child
+from search import (
+    apply_moves, count_negative, measure_graph, random_move,
+    reachable_from_source,
+)
+
+REDRAW_CAP = 1000   # invalid children in a row before a run ends
+
+IMPROVEMENT_COLUMNS = [
+    "valid", "attempts", "kind", "moves", "k",
+    "score_before", "score_after", "gain", "seconds", *WORK_KEYS,
+]
+
+
+def start_graph(n, seed, m, k):
+    """Return a valid starting graph with its score and raw BFD counts.
+
+    Args:
+        n: The number of vertices.
+        seed: The seed for random_graph.
+        m: The number of edges.
+        k: The number of negative edges.
+
+    Returns:
+        A tuple (edges, score, work).
+
+    Raises:
+        RuntimeError: If the generated graph is not valid.
+    """
+    edges = [tuple(e) for e in random_graph(n, m, k, seed=seed)]
+    score, has_negative_cycle, work = measure_graph(n, edges)
+    if has_negative_cycle or not reachable_from_source(n, edges):
+        raise RuntimeError("the starting graph is not valid")
+    return edges, score, work
