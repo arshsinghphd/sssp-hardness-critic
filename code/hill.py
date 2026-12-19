@@ -117,3 +117,50 @@ def saved_features(n, edges):
     return feats
 
 
+def _open_outputs(folder):
+    """Create the folder and open the two per-child files for writing.
+
+    Args:
+        folder: The output folder.
+
+    Returns:
+        A tuple (children_file, improvements_file, children_writer,
+        improvements_writer), with the header rows already written.
+    """
+    os.makedirs(folder, exist_ok=True)       # no error if it exists
+    children_file = open(f"{folder}/children.csv", "w", newline="")
+    improvements_file = open(f"{folder}/improvements.csv", "w", newline="")
+    children = csv.writer(children_file)
+    improvements = csv.writer(improvements_file)
+    children.writerow(CHILDREN_COLUMNS)       # from log_format.py
+    improvements.writerow(IMPROVEMENT_COLUMNS)
+    return children_file, improvements_file, children, improvements
+
+
+def hill_climb(n, m, k, seed, budget, prefix="run"):
+    """Run the unguided search until budget valid children are scored.
+
+    Args:
+        n: The number of vertices.
+        m: The number of edges in the starting graph.
+        k: The number of negative edges in the starting graph; this is
+            the target k.
+        seed: The seed for the starting graph and for the moves.
+        budget: The number of valid children to score.
+        prefix: The folder prefix for the output files.
+
+    Returns:
+        The folder that holds the output files.
+    """
+    rng = random.Random(seed)                 # all moves come from this
+    folder = search_folder(n, m, k, seed, prefix)
+    start, score, _ = start_graph(n, seed, m, k)
+    target = count_negative(start)            # equals k
+    current, k_now = start, target            # the current graph and its k
+    best, best_score = start, score           # best graph with k = target
+    attempts = valid = invalid = accepted = in_a_row = 0
+    hit_cap = False                           # set if REDRAW_CAP is reached
+    began = time.perf_counter()
+    cf, imf, children, improvements = _open_outputs(folder)
+
+
