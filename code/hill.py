@@ -223,3 +223,26 @@ def hill_climb(n, m, k, seed, budget, prefix="run"):
     with open(f"{folder}/final.json", "w") as f:
         json.dump(summary, f)
     return folder
+
+
+def main(argv):
+    """Run one unguided search from the command line.
+
+    Args:
+        argv: The command-line arguments, without the program name.
+    """
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("n", type=int)
+    parser.add_argument("m", type=int)
+    parser.add_argument("k", type=int)
+    parser.add_argument("seed", type=int)
+    parser.add_argument("budget", type=int)
+    parser.add_argument("--prefix", default="run")   # output folder prefix
+    args = parser.parse_args(argv)
+    folder = hill_climb(args.n, args.m, args.k, args.seed, args.budget,
+                        prefix=args.prefix)
+    print(f"Saved {folder}")
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])
