@@ -160,9 +160,8 @@ model".
 - `sampling_discussion/`: superseded First Experiment work (sampled
   training, diagnostics, discussions).
 - `experiment_design.md`: the design, with decisions and reasons.
-- `ROADMAP.md`: milestones and status.
 - `intermediate_results_first_experiment.md`: First Experiment results.
-- `slides/`: the deck.
+- `failed_experiment/`: files related to the failed first attempt.
 
 Run every command from the project root. Every Python run, short or long,
 runs under `caffeinate -is`, so the Mac does not sleep mid-run:
