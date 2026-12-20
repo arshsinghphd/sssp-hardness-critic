@@ -431,20 +431,21 @@ on this task, and what is practical.
 **Model size: matched to the GNN.** The GNN is the standard model for
 graphs and the most constrained (it reuses the same weights at every
 vertex and ignores vertex numbering), so its size is the reference. The
-CNN, RNN and MLP are given widths that bring them within about 2% of the
-GNN's parameter count, so a difference between arms is less likely to
+CNN, RNN and MLP are given widths that bring them within about 2.3% of
+the GNN's parameter count, so a difference between arms is less likely to
 come from size alone (fixed parameter budgets are used for the same
-reason in Dwivedi et al. 2023). Planning counts, with raw inputs and a
-two-output head per edge (exact counts are confirmed when `models.py`
-is adapted):
+reason in Dwivedi et al. 2023).
 
 | Model | Shape | Parameters |
 | --- | --- | --- |
-| GNN | 4 layers, 32-wide vertex vectors, max aggregation; head 64 | 17,730 (reference) |
-| CNN | 3 convolutions, 26 channels; head 64 | 18,028 (+1.7%) |
-| RNN | two-way GRU, hidden size 42; head 64 | 17,794 (+0.4%) |
-| MLP | per edge, 2 hidden layers of 128 | 17,666 (−0.4%) |
-| Linear | per edge, no hidden layer | 14 (cannot be matched; the floor) |
+| GNN | 4 layers, 32-wide vertex vectors, max aggregation; head 64 | 18,146 (reference) |
+| CNN | 3 convolutions, 25 channels; head 64 | 17,731 (−2.3%) |
+| RNN | two-way GRU, hidden size 40; head 64 | 17,826 (−1.8%) |
+| MLP | per edge, 2 hidden layers of 129 | 18,191 (+0.2%) |
+| Linear | per edge, no hidden layer | 18 (cannot be matched; the floor) |
+
+Counts are from `models.py` (8 inputs per edge: weight, sign, four
+degrees, density, negative share).
 
 Caveat: equal parameter counts do not make equally capable models,
 because each architecture reuses its weights differently; matching size
