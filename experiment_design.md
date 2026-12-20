@@ -100,6 +100,37 @@ dense graphs.
 | 380 | 5 | 2 (seeds 0–1) | 10 | 3,800 |
 | total | 14 | | 145 | 15,400 |
 
+**Two training sets.** After the training-data check, five bins turned
+out to have targets that barely differ from their start graphs (median
+share of changed edges below 10%): m = 100, k = 80 (13 runs, 3%
+changed); m = 195, k = 160 (5 runs, 1%); m = 380, k = 80, 160 and 190
+(2 runs each; 8%, 4%, 3%). Their targets teach mostly "copy the input".
+Whether a model can learn to copy there and change graphs elsewhere is
+not known in advance, so each model type is trained twice, as two
+separate models:
+
+| Training set | Bins | Runs | Edge labels |
+| --- | --- | --- | --- |
+| T9 | the 9 bins whose targets move | 121 | 10,845 (3,800 at m = 50, 2,600 at m = 100, 2,925 at m = 195, 1,520 at m = 380) |
+| T14 | all 14 bins | 145 | 15,400 |
+
+Both are validated twice: on the 9 bins (27 runs) and on all 14 (42
+runs). The comparison shows whether training on the near-copy bins helps
+or hurts the bins that move, and whether a model trained on them learns
+to copy there. Which training set each model type takes into the test,
+and on which bins the test is judged, is decided from validation and
+recorded before any test run. Considered and not chosen: keeping the
+near-copy bins at a reduced weight in the loss.
+
+**Does a model learn to copy?** Validation also reports, for each
+model, the share of edges its first proposal changes, separately for the
+9 bins that move and the 5 near-copy bins. A model that learned two
+policies changes few edges in the near-copy bins (the unguided targets
+changed 1% to 8% there) and many elsewhere (16% to 44%). This costs
+nothing extra: it is computed from the proposals validation already
+makes. It is reported, not used to choose settings.
+
+
 Validation uses seeds 100, 101 and 102, and testing uses seeds 103, 104
 and 105, in every bin (42 runs each). These never overlap a training seed.
 All 14 bins build for seeds 0–37 and 100–105.
@@ -278,16 +309,15 @@ not as a result in its own right.
   accepted for at least one block and for at least half the run so far.
   Hard maximum 2,000,000. A run that stalls early stops soon (no gain
   since 10,000 → stops at 20,000); one still improving late waits longer
-  (last gain at 100,000 → may go on to 200,000). History: at a fixed
-  200,000, m = 50 runs made their last improvement after a median of 5%
-  of the budget, while m = 195 and 380 runs improved again as late as
-  83% to 100%. A first try with a fixed block (stop after any 10,000
-  with no gain) stopped every run by 200,000 and gave the dense bins
-  slightly worse targets than the fixed budget (for example m = 380,
-  k = 40: gain 5.26 against 5.50), because late in a run the gaps
-  between improvements grow longer than 10,000. A patience run repeats
-  the same children as a fixed-budget run with the same seed, up to
-  where it stops.
+  (last gain at 100,000 → may go on to 200,000). Why this rule: at a fixed
+  200,000, m = 50 runs made their last improvement after a median of 5% of
+  the budget, while m = 195 and 380 runs improved again as late as 83% to
+  100% of it. A simpler rule, stopping after any 10,000 children with no
+  gain, was compared and not chosen: late in a run the gaps between
+  improvements grow longer than 10,000, so it cut dense runs short and
+  gave them slightly worse targets (for example m = 380, k = 40: gain 5.26
+  against 5.50 at a fixed 200,000). A patience run repeats the same
+  children as a fixed-budget run with the same seed, up to where it stops.
 - **Negative cycles:** a child with a negative cycle is invalid, its score
   is never used, and it is not counted toward the budget. By Dinitz and
   Itzhak (2017), Fact 3.1(3), BFD on a reachable negative cycle runs its
@@ -431,6 +461,17 @@ new theory-based feature such as an edge's slack
 readers, which received `dist`, `neg` and `on_sp`. The question the
 experiment asks is whether models can learn what makes a graph hard
 from data alone.
+
+**Graph-level columns.** Every edge's input row also carries two numbers
+describing its whole graph, the same in every row of one graph: the
+density m ÷ n(n − 1) (0.13 to 1.0) and the share of negative edges
+k ÷ m (0.05 to 0.82). They are counts of the input, not theory about
+BFD. Reason: without them, the linear model, the MLP and the GNN (whose
+max aggregation cannot count) cannot tell a dense graph with mostly
+negative edges, where the targets barely change, from a sparse one. n is
+not a column: every training graph has n = 20, so the column would never
+vary, and at the later n = 35 and 40 tests it would take values never
+seen in training.
 
 **Outputs.** Two per edge: a sign output (the probability that the edge is
 negative) and a size output (the weight's magnitude, scaled by 1/1000).
