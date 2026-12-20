@@ -39,7 +39,7 @@ Full design, with reasons and worked examples: `experiment_design.md`.
 - **Models (five arms).** GNN (max aggregation), CNN, RNN, an MLP and a
   linear model. The GNN is the reference model: it is built for graphs,
   and the shared settings (model size, learning rate, λ) are set by it.
-  All but the linear model are sized to match the GNN (about 17,700
+  All but the linear model are sized to match the GNN (about 18,100
   parameters). In the test, all five are treated alike. The models see the raw graph only (endpoints,
   weights, signs, degrees): no features derived from shortest-path theory,
   so anything they learn comes from the data.
